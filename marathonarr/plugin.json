@@ -1,0 +1,179 @@
+{
+  "manifest_version": 2,
+  "name": "Marathonarr",
+  "version": "0.1.0",
+  "description": "Turns folders of your own movies and shows into TV-style channels that play back to back on a loop, with guide data. Plays .strm files too.",
+  "author": "mdisturbed",
+  "help_url": "https://github.com/mdisturbed/marathonarr#readme",
+  "license": "MIT",
+  "min_dispatcharr_version": "v0.34.0",
+  "capabilities": [
+    "persistent_service",
+    "network_listener",
+    "subprocess",
+    "outbound_network",
+    "background_tasks"
+  ],
+  "fields": [
+    {
+      "id": "about",
+      "label": "How it works",
+      "type": "info",
+      "description": "List your media folders, press Preview, then Apply. Each folder becomes a channel that loops its videos, with titles from .nfo files or file names. The folders must be mapped into the Dispatcharr container; the plugin only reads them. Only channels this plugin created are ever changed or removed."
+    },
+    {
+      "id": "channels",
+      "label": "Channels",
+      "type": "text",
+      "default": "",
+      "rows": 6,
+      "placeholder": "Tulsa King = /library/TV/Tulsa King",
+      "help_text": "One per line: Name = /folder inside the container. Add = 3105 at the end to pin a channel number. A line with only a folder uses the folder's name."
+    },
+    {
+      "id": "order",
+      "label": "Play order",
+      "type": "select",
+      "default": "episodes",
+      "options": [
+        {
+          "value": "episodes",
+          "label": "Episodes in order"
+        },
+        {
+          "value": "shuffle",
+          "label": "Shuffled (fixed order)"
+        }
+      ],
+      "help_text": "Episodes in order plays season by season, episode by episode; movies by title. Shuffled mixes the items once and keeps that order, so the guide stays stable."
+    },
+    {
+      "id": "group",
+      "label": "Channel group",
+      "type": "string",
+      "default": "Marathonarr"
+    },
+    {
+      "id": "start_number",
+      "label": "Starting channel number",
+      "type": "number",
+      "default": 3100
+    },
+    {
+      "id": "height",
+      "label": "Picture size",
+      "type": "select",
+      "default": "1080",
+      "options": [
+        {
+          "value": "720",
+          "label": "720p"
+        },
+        {
+          "value": "1080",
+          "label": "1080p"
+        }
+      ],
+      "help_text": "Every item on a channel is converted to this size so they join cleanly."
+    },
+    {
+      "id": "encoder",
+      "label": "Video conversion",
+      "type": "select",
+      "default": "auto",
+      "options": [
+        {
+          "value": "auto",
+          "label": "Automatic (Intel graphics if available)"
+        },
+        {
+          "value": "vaapi",
+          "label": "Intel graphics (VAAPI)"
+        },
+        {
+          "value": "cpu",
+          "label": "Processor only"
+        }
+      ],
+      "help_text": "Intel graphics needs /dev/dri passed into the Dispatcharr container. If it is missing or fails, the processor is used. Status shows which is in use."
+    },
+    {
+      "id": "copy_when_matching",
+      "label": "Join matching files without converting",
+      "type": "boolean",
+      "default": true,
+      "help_text": "When every file on a channel is H.264 with the same size and audio, they are joined as they are, which costs almost nothing. Turn off if such a channel stutters between items."
+    },
+    {
+      "id": "play_strm",
+      "label": "Play .strm files",
+      "type": "boolean",
+      "default": true,
+      "help_text": "A .strm file holds a web address; the plugin plays that address. This is the only reason the plugin connects to the internet. Turn off to play local files only."
+    },
+    {
+      "id": "check_minutes",
+      "label": "Rescan folders every (minutes)",
+      "type": "number",
+      "default": 360
+    },
+    {
+      "id": "render_node",
+      "label": "Intel graphics device",
+      "type": "string",
+      "default": "/dev/dri/renderD128",
+      "help_text": "Change only if the container shows the graphics chip under another name."
+    },
+    {
+      "id": "port",
+      "label": "Local port",
+      "type": "number",
+      "default": 8800,
+      "help_text": "Used inside the container only. Change it only if something else uses it."
+    }
+  ],
+  "actions": [
+    {
+      "id": "preview",
+      "label": "Preview",
+      "button_label": "Preview",
+      "button_color": "blue",
+      "button_variant": "outline",
+      "description": "Shows the channels and numbers Apply would create. Changes nothing."
+    },
+    {
+      "id": "apply",
+      "label": "Apply",
+      "button_label": "Apply",
+      "button_color": "green",
+      "description": "Creates or updates the channels, removes channels taken off the list, then starts a scan."
+    },
+    {
+      "id": "refresh",
+      "label": "Rescan now",
+      "button_label": "Rescan",
+      "button_color": "blue",
+      "async": true,
+      "description": "Scans the folders and measures new files. Runs in the background; it also runs by itself."
+    },
+    {
+      "id": "status",
+      "label": "Status",
+      "button_label": "Status",
+      "button_color": "gray",
+      "description": "What each channel holds, what is on now, and the last problem."
+    },
+    {
+      "id": "remove",
+      "label": "Remove",
+      "button_label": "Remove",
+      "button_color": "red",
+      "description": "Deletes this plugin's channels and guide entries. Your files are not touched.",
+      "confirm": {
+        "required": true,
+        "title": "Remove all Marathonarr channels?",
+        "message": "This deletes the channels and guide entries this plugin created. Your media folders are not touched."
+      }
+    }
+  ]
+}

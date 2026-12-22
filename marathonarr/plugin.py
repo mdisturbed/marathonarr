@@ -1,0 +1,171 @@
+"""Marathonarr: loops your own media folders as TV-style Dispatcharr channels.
+
+Nothing is started when this class is built: Dispatcharr builds it in every process. The
+long-running part (local playback and the regular rescan) starts in on_leader_acquired.
+"""
+from __future__ import annotations
+
+try:                                    # inside Dispatcharr this file is <package>.plugin
+    from .mtn import VERSION
+    from .mtn.config import load_config
+    from .mtn.dispatcharr import Adapter
+    from .mtn.service import (apply_channels, preview_text, refresh_once, remove_all,
+                              run_service, status_text)
+    from .mtn.state import Store
+except ImportError:                     # run directly by the tests
+    from mtn import VERSION
+    from mtn.config import load_config
+    from mtn.dispatcharr import Adapter
+    from mtn.service import (apply_channels, preview_text, refresh_once, remove_all,
+                             run_service, status_text)
+    from mtn.state import Store
+
+
+class Plugin:
+    name = "Marathonarr"
+    version = VERSION
+    description = ("Turns folders of your own movies and shows into TV-style channels that play "
+                   "back to back on a loop, with guide data. Plays .strm files too.")
+    author = "mdisturbed"
+
+    fields = [
+        {"id": "about", "label": "How it works", "type": "info",
+         "description": ("List your media folders, press Preview, then Apply. Each folder becomes "
+                         "a channel that loops its videos, with titles from .nfo files or file "
+                         "names. The folders must be mapped into the Dispatcharr container; the "
+                         "plugin only reads them. Only channels this plugin created are ever "
+                         "changed or removed.")},
+        {"id": "channels", "label": "Channels", "type": "text", "default": "", "rows": 6,
+         "placeholder": "Tulsa King = /library/TV/Tulsa King",
+         "help_text": ("One per line: Name = /folder inside the container. Add = 3105 at the end "
+                       "to pin a channel number. A line with only a folder uses the folder's "
+                       "name.")},
+        {"id": "order", "label": "Play order", "type": "select", "default": "episodes",
+         "options": [{"value": "episodes", "label": "Episodes in order"},
+                     {"value": "shuffle", "label": "Shuffled (fixed order)"}],
+         "help_text": ("Episodes in order plays season by season, episode by episode; movies by "
+                       "title. Shuffled mixes the items once and keeps that order, so the guide "
+                       "stays stable.")},
+        {"id": "group", "label": "Channel group", "type": "string", "default": "Marathonarr"},
+        {"id": "start_number", "label": "Starting channel number", "type": "number", "default": 3100},
+        {"id": "height", "label": "Picture size", "type": "select", "default": "1080",
+         "options": [{"value": "720", "label": "720p"}, {"value": "1080", "label": "1080p"}],
+         "help_text": "Every item on a channel is converted to this size so they join cleanly."},
+        {"id": "encoder", "label": "Video conversion", "type": "select", "default": "auto",
+         "options": [{"value": "auto", "label": "Automatic (Intel graphics if available)"},
+                     {"value": "vaapi", "label": "Intel graphics (VAAPI)"},
+                     {"value": "cpu", "label": "Processor only"}],
+         "help_text": ("Intel graphics needs /dev/dri passed into the Dispatcharr container. If it "
+                       "is missing or fails, the processor is used. Status shows which is in use.")},
+        {"id": "copy_when_matching", "label": "Join matching files without converting",
+         "type": "boolean", "default": True,
+         "help_text": ("When every file on a channel is H.264 with the same size and audio, they "
+                       "are joined as they are, which costs almost nothing. Turn off if such a "
+                       "channel stutters between items.")},
+        {"id": "play_strm", "label": "Play .strm files", "type": "boolean", "default": True,
+         "help_text": ("A .strm file holds a web address; the plugin plays that address. This is "
+                       "the only reason the plugin connects to the internet. Turn off to play "
+                       "local files only.")},
+        {"id": "check_minutes", "label": "Rescan folders every (minutes)", "type": "number",
+         "default": 360},
+        {"id": "render_node", "label": "Intel graphics device", "type": "string",
+         "default": "/dev/dri/renderD128",
+         "help_text": "Change only if the container shows the graphics chip under another name."},
+        {"id": "port", "label": "Local port", "type": "number", "default": 8800,
+         "help_text": "Used inside the container only. Change it only if something else uses it."},
+    ]
+
+    actions = [
+        {"id": "preview", "label": "Preview", "button_label": "Preview", "button_color": "blue",
+         "button_variant": "outline",
+         "description": "Shows the channels and numbers Apply would create. Changes nothing."},
+        {"id": "apply", "label": "Apply", "button_label": "Apply", "button_color": "green",
+         "description": ("Creates or updates the channels, removes channels taken off the list, "
+                         "then starts a scan.")},
+        {"id": "refresh", "label": "Rescan now", "button_label": "Rescan", "button_color": "blue",
+         "async": True,
+         "description": ("Scans the folders and measures new files. Runs in the background; it "
+                         "also runs by itself.")},
+        {"id": "status", "label": "Status", "button_label": "Status", "button_color": "gray",
+         "description": "What each channel holds, what is on now, and the last problem."},
+        {"id": "remove", "label": "Remove", "button_label": "Remove", "button_color": "red",
+         "description": "Deletes this plugin's channels and guide entries. Your files are not touched.",
+         "confirm": {"required": True, "title": "Remove all Marathonarr channels?",
+                     "message": ("This deletes the channels and guide entries this plugin created. "
+                                 "Your media folders are not touched.")}},
+    ]
+
+    # outbound_network: only ffmpeg and ffprobe open the addresses inside the user's own .strm
+    # files. No other connection is made. Nothing is installed or bundled.
+    capabilities = ["persistent_service", "network_listener", "subprocess", "outbound_network",
+                    "background_tasks"]
+
+    def __init__(self) -> None:
+        self._adapter_factory = Adapter.real
+
+    # -- actions ---------------------------------------------------------------------------
+    def run(self, action, params, context):
+        action = (action or "").lower()
+        logger = context.get("logger")
+        log = (lambda m: logger.info("marathonarr: %s", m)) if logger else (lambda m: None)
+        try:
+            cfg, errs = load_config(dict(context.get("settings") or {}), context.get("data_dir"))
+            store = Store(cfg.state_dir)
+            if action == "status":
+                return {"status": "ok", "message": status_text(cfg, store)}
+            if action not in ("preview", "apply", "refresh", "remove"):
+                return {"status": "error", "message": f"Unknown action '{action}'"}
+            adapter = self._adapter_factory()
+            if action == "preview":
+                return {"status": "ok", "message": preview_text(cfg, errs, store, adapter)}
+            if action == "remove":
+                return {"status": "ok", "message": remove_all(cfg, store, adapter),
+                        "_dispatcharr": {"refresh": "ui"}}
+            if action == "apply":
+                done, problems = apply_channels(cfg, errs, store, adapter)
+                lines = done + [f"PROBLEM: {p}" for p in problems]
+                if done and store.read().keys():
+                    queued = False
+                    dispatch = context.get("dispatch_task")
+                    if callable(dispatch):
+                        try:
+                            dispatch("refresh", {})
+                            queued = True
+                        except Exception as exc:
+                            log(f"could not queue a scan: {exc}")
+                    lines.append("A scan has started; press Status to follow it." if queued else
+                                 "Press Rescan to scan the folders, then Status to follow it.")
+                status = "ok" if done and not problems else "partial" if done else "error"
+                return {"status": status, "message": "\n".join(lines) or "Nothing to do."}
+            if not store.read().keys():
+                return {"status": "error", "message": "Nothing is set up yet. Press Apply first."}
+            rep = refresh_once(cfg, store, adapter, log=log, progress=context.get("report_progress"))
+            if rep.busy:
+                return {"status": "ok", "message": rep.summary()}
+            bad = any(("skipped" in v or "no playable" in v or "not scanned" in v)
+                      for v in rep.per_channel.values())
+            return {"status": "error" if rep.problem else "partial" if bad else "ok",
+                    "message": rep.summary()}
+        except Exception as exc:                       # report, never crash the task runner
+            if logger:
+                logger.exception("marathonarr: %s failed", action)
+            return {"status": "error", "message": f"{action} failed: {exc}"}
+
+    # -- service ---------------------------------------------------------------------------
+    def on_leader_acquired(self, context):
+        logger = context.get("logger")
+        log = (lambda m: logger.info("marathonarr: %s", m)) if logger else (lambda m: None)
+        get_settings, dispatch = context["get_settings"], context["dispatch_scheduled_task"]
+        data_dir = context.get("data_dir")             # same storage as the actions use
+
+        def target(stop_event):
+            run_service(stop_event=stop_event, get_settings=get_settings, dispatch=dispatch,
+                        log=log, data_dir=data_dir)
+
+        context["start_service"](target, name="marathonarr")
+
+    def on_leader_lost(self, context):
+        return None                                    # the service closes itself on its stop event
+
+    def stop(self, context=None):
+        return None
