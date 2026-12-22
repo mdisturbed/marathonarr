@@ -146,3 +146,36 @@ def test_real_stream_plays(tmp_path, mixed):
         stop.set()
         t.join(10)
         s.close()
+
+
+@pytest.mark.skipif(not HAVE_FFMPEG, reason="needs ffmpeg")
+@pytest.mark.parametrize("mixed", [False, True])
+def test_real_schedule_channel_plays(tmp_path, mixed):
+    from mtn.rules import parse_target
+    from mtn.state import schedule_to_dict
+    a = make_clip(tmp_path / "a.mp4", seconds=3.0)
+    b = make_clip(tmp_path / "b.mkv", seconds=3.0, size="640x360" if mixed else "320x240",
+                  vcodec="mpeg4" if mixed else "libx264")
+    sig_b = "mpeg4|640x360|yuv420p|aac|44100|1" if mixed else SIG
+    st = state_with([Item("a", "A", "", 3.0, str(a), sig=SIG)], anchor=time.time(), key="pool-a")
+    pb = st.channel("pool-b")
+    pb.items, pb.anchor, pb.hidden = [Item("b", "B", "", 3.0, str(b), sig=sig_b)], time.time(), True
+    ch = st.channel("tv")
+    ch.source = "schedule"
+    ch.schedule = schedule_to_dict(parse_target("schedule: daily 05:00-17:00 Pool A; else Pool B").schedule)
+    settings = dict(SETTINGS, time_zone="UTC", day_start=300)
+    s = srv(tmp_path, st, settings=settings, clock=time.time)
+    s.bind()
+    stop = threading.Event()
+    t = threading.Thread(target=_serve, args=(s, stop), daemon=True)
+    t.start()
+    try:
+        data = _read_stream(s.port, "tv", want=40_000)
+        assert data.startswith(b"HTTP/1.0 200 OK")
+        body = data.split(b"\r\n\r\n", 1)[1]
+        assert len(body) > 10_000 and body[0] == 0x47
+        assert _read_stream(s.port, "pool-b", want=10).startswith(b"HTTP/1.0 404")   # hidden pool
+    finally:
+        stop.set()
+        t.join(10)
+        s.close()

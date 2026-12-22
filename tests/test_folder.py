@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 import pytest
 
@@ -36,13 +37,14 @@ def test_episode_nfo_wins_over_the_file_name(tmp_path):
 <season>1</season><episode>2</episode><plot>Dwight &amp; co.</plot></episodedetails>
 https://www.thetvdb.com/?tab=episode""")
     assert read_nfo(nfo) == {"title": "Tulsa King", "sub_title": "Center of the Universe", "season": 1,
-                             "episode": 2, "description": "Dwight & co."}
+                             "episode": 2, "description": "Dwight & co.", "media": "episode"}
 
 
 def test_movie_nfo(tmp_path):
     nfo = touch(tmp_path / "m.nfo", "<movie><title>The General</title><year>1926</year>"
                                     "<outline>A train.</outline></movie>")
-    assert read_nfo(nfo) == {"title": "The General", "year": 1926, "description": "A train."}
+    assert read_nfo(nfo) == {"title": "The General", "year": 1926, "description": "A train.",
+                             "media": "movie"}
 
 
 def test_nfo_with_entities_or_garbage_is_ignored(tmp_path):
@@ -140,3 +142,59 @@ def test_movies_folder_sorts_by_name(tmp_path):
     for name in ("b film (1950).mp4", "A Film (1960).mp4", "Film 10 (1940).mp4", "Film 9 (1941).mp4"):
         touch(tmp_path / name)
     assert [e.title for e in episode_order(scan(tmp_path))] == ["A Film", "b film", "Film 9", "Film 10"]
+
+
+def test_scan_reads_kodi_and_jellyfin_metadata(tmp_path):
+    from mtn.sources.folder import order_entries
+    lib = tmp_path / "lib"
+    touch(lib / "Movies" / "Back to the Future (1985)" / "Back to the Future (1985).mkv")
+    touch(lib / "Movies" / "Back to the Future (1985)" / "movie.nfo", """<movie>
+<title>Back to the Future</title><premiered>1985-07-03</premiered><mpaa>US:PG</mpaa>
+<genre>Adventure</genre><genre>Comedy</genre><set><name>Back to the Future Collection</name></set>
+<director>Robert Zemeckis</director><actor><name>Michael J. Fox</name><role>Marty</role></actor>
+<tag>time travel</tag></movie>""")
+    touch(lib / "Movies" / "Part II (1989).mkv")
+    touch(lib / "Movies" / "Part II (1989).nfo",
+          "<movie><title>Back to the Future Part II</title><year>1989</year>"
+          "<set>Back to the Future Collection</set></movie>")
+    show = lib / "TV" / "Cheers"
+    touch(show / "tvshow.nfo", "<tvshow><title>Cheers</title><premiered>1982-09-30</premiered>"
+                               "<mpaa>TV-PG</mpaa><genre>Comedy</genre></tvshow>")
+    touch(show / "Season 1" / "Cheers - S01E01 - Give Me a Ring Sometime.mkv")
+    touch(show / "Season 1" / "Cheers - S01E02.mkv")
+    touch(show / "Season 1" / "Cheers - S01E02.nfo",
+          "<episodedetails><title>Sams Women</title><season>1</season><episode>2</episode>"
+          "<aired>1982-10-07</aired></episodedetails>")
+    by_name = {Path(e.source_file).name: e for e in scan(lib, id_prefix=f"{lib}/")}
+    bttf = by_name["Back to the Future (1985).mkv"]
+    assert (bttf.media, bttf.year, bttf.rating, bttf.collection) == ("movie", 1985, "US:PG",
+                                                                    "Back to the Future Collection")
+    assert bttf.genres == ("Adventure", "Comedy") and bttf.actors == ("Michael J. Fox",)
+    assert bttf.directors == ("Robert Zemeckis",) and bttf.tags == ("time travel",)
+    assert by_name["Part II (1989).mkv"].collection == "Back to the Future Collection"
+    ep1, ep2 = by_name["Cheers - S01E01 - Give Me a Ring Sometime.mkv"], by_name["Cheers - S01E02.mkv"]
+    assert (ep1.media, ep1.title, ep1.year, ep1.rating, ep1.genres) == \
+        ("episode", "Cheers", 1982, "TV-PG", ("Comedy",))
+    assert (ep2.title, ep2.sub_title, ep2.month_day) == ("Cheers", "Sams Women", (10, 7))
+    assert len({e.item_id for e in by_name.values()}) == 4
+    titles = [e.title for e in order_entries(list(by_name.values()), "year", "s")]
+    assert titles == ["Cheers", "Cheers", "Back to the Future", "Back to the Future Part II"]
+    titles = [e.title for e in order_entries(list(by_name.values()), "title", "s")]
+    assert titles == ["Back to the Future", "Back to the Future Part II", "Cheers", "Cheers"]
+
+
+def test_episode_order_lets_shows_take_turns(tmp_path):
+    for show in ("Cheers", "Taxi"):
+        for e in (1, 2):
+            touch(tmp_path / show / "Season 1" / f"{show} - S01E0{e}.mkv")
+    got = [(e.title, e.episode) for e in episode_order(scan(tmp_path))]
+    assert got == [("Cheers", 1), ("Taxi", 1), ("Cheers", 2), ("Taxi", 2)]
+
+
+def test_old_multi_episode_nfo_uses_the_first_episode(tmp_path):
+    nfo = touch(tmp_path / "x.nfo", "<episodedetails><title>One</title><season>1</season>"
+                                    "<episode>1</episode></episodedetails>"
+                                    "<episodedetails><title>Two</title><season>1</season>"
+                                    "<episode>2</episode></episodedetails>")
+    got = read_nfo(nfo)
+    assert (got["sub_title"], got["episode"]) == ("One", 1)

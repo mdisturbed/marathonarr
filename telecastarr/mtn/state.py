@@ -31,9 +31,24 @@ class ChannelState:
     last_error: str | None = None
     skipped: int = 0                     # files found but not playable at the last scan
     dispatcharr: dict = field(default_factory=dict)
+    schedule: dict = field(default_factory=dict)   # scheduled channels: blocks and default pool
+    hidden: bool = False                 # a pool only: no Dispatcharr channel
+    off_until: str | None = None         # a dated channel off the air: the day it returns
 
     def total_seconds(self) -> float:
         return sum(i.duration for i in self.items if i.duration and i.duration > 0)
+
+
+def schedule_to_dict(sched) -> dict:
+    return {"blocks": [{"days": sorted(b.days), "start": b.start, "end": b.end, "pool": b.pool}
+                       for b in sched.blocks], "default": sched.default}
+
+
+def schedule_from_dict(d: dict):
+    from .rules import Block
+    blocks = tuple(Block(frozenset(b["days"]), int(b["start"]), int(b["end"]), b["pool"])
+                   for b in d.get("blocks") or [])
+    return blocks, d.get("default", "")
 
 
 class State:
@@ -57,7 +72,9 @@ class State:
                     target=c.get("target", ""), items=[Item(**i) for i in c.get("items", [])],
                     anchor=float(c.get("anchor", 0.0)), last_scan=c.get("last_scan"),
                     last_error=c.get("last_error"), skipped=int(c.get("skipped", 0)),
-                    dispatcharr=dict(c.get("dispatcharr", {})))
+                    dispatcharr=dict(c.get("dispatcharr", {})),
+                    schedule=dict(c.get("schedule") or {}), hidden=bool(c.get("hidden", False)),
+                    off_until=c.get("off_until"))
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
             raise StateError(f"state file {self.state_path} is damaged: {exc}") from exc
         self._channels = channels

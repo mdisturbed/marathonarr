@@ -40,6 +40,18 @@ def concat_script(items, index: int, offset: float, loops: int = 3) -> str:
     return "\n".join(lines) + "\n"
 
 
+def concat_programmes(progs, now: float) -> str:
+    """ffconcat list for a programme list [(start, end, item)] joined in as it airs at now."""
+    lines = ["ffconcat version 1.0"]
+    for n, (start, end, it) in enumerate(progs):
+        lines.append(f"file {_quote(it.path)}")
+        if n == 0 and now > start:
+            lines.append(f"inpoint {now - start:.3f}")
+        if end - start < it.duration - 0.5:
+            lines.append(f"outpoint {end - start:.3f}")
+    return "\n".join(lines) + "\n"
+
+
 def copy_args(script_path: str) -> list:
     """Join matching files without converting: the YouTube Channels path."""
     return ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-re", "-f", "concat",
@@ -54,7 +66,8 @@ def _scale_chain(height: int) -> str:
 
 
 def convert_args(src: str, *, is_url: bool, offset: float, height: int, encoder: str,
-                 render_node: str, has_audio: bool, ts_offset: float, user_agent: str) -> list:
+                 render_node: str, has_audio: bool, ts_offset: float, user_agent: str,
+                 length: float | None = None) -> list:
     """One item, converted to the channel's one format (H.264, AAC stereo 48 kHz, 30 fps,
     fixed picture size) as MPEG-TS on stdout, with timestamps continuing from ts_offset so
     items can follow each other on one connection."""
@@ -85,8 +98,10 @@ def convert_args(src: str, *, is_url: bool, offset: float, height: int, encoder:
         args += ["-vf", vf + ",format=yuv420p", "-c:v", "libx264", "-preset", "veryfast",
                  "-crf", "21", "-maxrate", f"{peak}k", "-bufsize", f"{peak * 2}k",
                  "-g", str(GOP), "-keyint_min", str(GOP), "-sc_threshold", "0"]
-    args += ["-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "160k",
-             "-output_ts_offset", f"{ts_offset:.3f}", "-f", "mpegts", "pipe:1"]
+    args += ["-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "160k"]
+    if length is not None and length > 0:
+        args += ["-t", f"{length:.3f}"]                 # a scheduled item cut at the day's end
+    args += ["-output_ts_offset", f"{ts_offset:.3f}", "-f", "mpegts", "pipe:1"]
     return args
 
 

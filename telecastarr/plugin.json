@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
   "name": "Telecastarr",
-  "version": "0.1.0",
-  "description": "Turns folders of your own movies and shows into TV-style channels that play back to back on a loop, with guide data. Plays .strm files too.",
+  "version": "0.2.0",
+  "description": "Turns your own movies and shows into TV-style channels with guide data: whole folders, smart picks from your library (decade, genre, family, actor...), holiday channels and weekly schedules. Plays .strm files too.",
   "author": "mdisturbed",
   "help_url": "https://github.com/mdisturbed/telecastarr#readme",
   "license": "MIT",
@@ -19,16 +19,25 @@
       "id": "about",
       "label": "How it works",
       "type": "info",
-      "description": "List your media folders, press Preview, then Apply. Each folder becomes a channel that loops its videos, with titles from .nfo files or file names. The folders must be mapped into the Dispatcharr container; the plugin only reads them. Only channels this plugin created are ever changed or removed."
+      "description": "List your channels, press Preview, then Apply. A channel can loop one folder, pick from your whole library (smart:), or follow a weekly schedule built from other channels (schedule:). Titles, genres, ratings and years come from .nfo files or file names. Folders must be mapped into the Dispatcharr container; the plugin only reads them. Only channels this plugin created are ever changed or removed."
     },
     {
       "id": "channels",
       "label": "Channels",
       "type": "text",
       "default": "",
-      "rows": 6,
-      "placeholder": "Tulsa King = /library/TV/Tulsa King",
-      "help_text": "One per line: Name = /folder inside the container. Add = 3105 at the end to pin a channel number. A line with only a folder uses the folder's name."
+      "rows": 10,
+      "placeholder": "Tulsa King = /library/TV/Tulsa King\n80s Movies = smart: kind movies; decade 1980s; order shuffle\nCartoons = smart: genre Animation; family; hidden\nSitcoms = smart: kind shows; genre Comedy; hidden\nSaturday TV = schedule: Sat 07:00-12:00 Cartoons; daily 19:00-23:00 Sitcoms",
+      "help_text": "One per line: Name = what it plays. Add = 3105 at the end to pin a channel number. What it plays is a folder, smart: followed by filters (kind, decade, years, genre, not genre, family, rating, collection, actor, director, tag, match, in), or schedule: followed by time blocks that name other channels. After a folder or smart: you can add order (episodes, shuffle, year, title), dates (thanksgiving..newyear, 12-01..12-25) and hidden (a pool for schedules with no channel of its own). Separate the parts with semicolons. The README lists every option."
+    },
+    {
+      "id": "library_folders",
+      "label": "Library folders",
+      "type": "text",
+      "default": "",
+      "rows": 3,
+      "placeholder": "/library/Movies\n/library/TV",
+      "help_text": "Folders that smart: channels pick from, one per line, as the container sees them. Each is scanned once per rescan and shared by every smart channel."
     },
     {
       "id": "order",
@@ -45,7 +54,7 @@
           "label": "Shuffled (fixed order)"
         }
       ],
-      "help_text": "Episodes in order plays season by season, episode by episode; movies by title. Shuffled mixes the items once and keeps that order, so the guide stays stable."
+      "help_text": "For channels that don't set their own order. Episodes in order plays season by season, episode by episode, with several shows taking turns; movies by title. Shuffled mixes the items once and keeps that order, so the guide stays stable."
     },
     {
       "id": "group",
@@ -110,6 +119,21 @@
       "type": "boolean",
       "default": true,
       "help_text": "A .strm file holds a web address; the plugin plays that address. This is the only reason the plugin connects to the internet. Turn off to play local files only."
+    },
+    {
+      "id": "time_zone",
+      "label": "Time zone for schedules",
+      "type": "string",
+      "default": "",
+      "placeholder": "America/New_York",
+      "help_text": "Used for schedule: blocks and holiday dates. Leave empty to use the container's time zone (the TZ variable)."
+    },
+    {
+      "id": "day_start",
+      "label": "Broadcast day starts at",
+      "type": "string",
+      "default": "05:00",
+      "help_text": "Schedules plan one day at a time from this hour, so a late movie that runs past midnight finishes before the next day's blocks begin."
     },
     {
       "id": "check_minutes",

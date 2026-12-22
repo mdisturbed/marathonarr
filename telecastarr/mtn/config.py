@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import hashlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+
+from .rules import Rule, RuleError, parse_target
 
 ORDERS = ("episodes", "shuffle")
 HEIGHTS = (720, 1080)
@@ -17,9 +19,18 @@ DEFAULT_RENDER_NODE = "/dev/dri/renderD128"
 class ChannelSpec:
     key: str                               # stable id used in URLs and state
     name: str                              # display name
-    source: str                            # "folder" in version one
+    source: str                            # "folder", "smart" or "schedule"
     target: str                            # the folder path for the folder source
     pinned_number: int | None
+    rule: Rule | None = None
+
+    @property
+    def hidden(self) -> bool:
+        return bool(self.rule and self.rule.options.hidden)
+
+    @property
+    def dates(self):
+        return self.rule.options.dates if self.rule else None
 
 
 @dataclass(frozen=True)
@@ -36,6 +47,9 @@ class Config:
     check_minutes: int
     state_dir: Path
     port: int
+    library_folders: tuple = ()
+    time_zone: str = ""
+    day_start: int = 300                   # minutes after midnight when a broadcast day begins
 
 
 def channel_key(name: str) -> str:
@@ -59,27 +73,25 @@ def _split_line(line: str):
 
 
 def parse_channel_lines(text: str):
-    """One channel per line: 'Name = /folder', 'Name = /folder = 3105' or just '/folder'."""
+    """One channel per line: 'Name = target' or 'Name = target = 3105', where target is a
+    folder, 'smart: ...' or 'schedule: ...' (see rules.py). A line with only a folder uses
+    the folder's name."""
     specs, errs, seen_keys = [], [], set()
     for raw in (text or "").splitlines():
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
         name, target, number = _split_line(line)
-        source = "folder"
-        if target.lower().startswith("folder:"):
-            target = target[len("folder:"):].strip()
-        elif re.match(r"^[a-z][a-z0-9_]*:", target) and not target.startswith("/"):
-            errs.append(f"'{line}': unknown source '{target.split(':', 1)[0]}'; "
-                        "this version plays folders only")
+        try:
+            rule = parse_target(target)
+        except RuleError as exc:
+            errs.append(f"'{line}': {exc}")
             continue
-        if not target.startswith("/"):
-            errs.append(f"'{line}': the folder must be a full path inside the container, "
-                        "such as /library/TV/Show")
-            continue
-        target = target.rstrip("/") or "/"
         if not name:
-            name = Path(target).name or target
+            if rule.source != "folder":
+                errs.append(f"'{line}': give the channel a name, as in 'Name = {target}'")
+                continue
+            name = Path(rule.target).name or rule.target
         pinned = None
         if number:
             if int(number) < 1:
@@ -91,8 +103,23 @@ def parse_channel_lines(text: str):
             errs.append(f"'{line}': a channel named '{name}' is listed more than once")
             continue
         seen_keys.add(k)
-        specs.append(ChannelSpec(k, name, source, target, pinned))
-    return specs, errs
+        specs.append(ChannelSpec(k, name, rule.source, rule.target, pinned, rule))
+    # A schedule's blocks name other channels on the list; check they exist and are not schedules.
+    by_key = {s.key: s for s in specs}
+    good = []
+    for s in specs:
+        if s.source == "schedule":
+            pools = [(b.pool, b.pool_name) for b in s.rule.schedule.blocks] + \
+                    [(s.rule.schedule.default, s.rule.schedule.default_name)]
+            bad = [n for k, n in pools if k not in by_key]
+            loops = [n for k, n in pools if k in by_key and by_key[k].source == "schedule"]
+            if bad or loops:
+                why = (f"no channel named {', '.join(sorted(set(bad)))} on the list" if bad else
+                       f"{', '.join(sorted(set(loops)))} is itself a schedule")
+                errs.append(f"'{s.name}': {why}")
+                continue
+        good.append(s)
+    return good, errs
 
 
 def _num(settings, name, default, lo, hi, errs):
@@ -127,6 +154,45 @@ def _choice(settings, name, default, allowed, errs):
     return raw
 
 
+def _folders(raw, errs) -> tuple:
+    out = []
+    for line in str(raw or "").replace(",", "\n").splitlines():
+        line = line.strip().rstrip("/")
+        if not line:
+            continue
+        if not line.startswith("/"):
+            errs.append(f"library_folders: '{line}' must be a full path inside the container")
+            continue
+        out.append(line)
+    return tuple(dict.fromkeys(out))
+
+
+def _time_zone(raw, errs) -> str:
+    tz = str(raw or "").strip()
+    if not tz:
+        return ""
+    try:
+        from zoneinfo import ZoneInfo
+        ZoneInfo(tz)
+    except Exception:
+        errs.append(f"time_zone: '{tz}' is not a time zone name such as America/New_York; using the container's")
+        return ""
+    return tz
+
+
+def _day_start(raw, errs) -> int:
+    text = str(raw or "").strip() or "05:00"
+    try:
+        h, _, m = text.partition(":")
+        val = int(h) * 60 + int(m or 0)
+        if not 0 <= val < 1440:
+            raise ValueError
+        return val
+    except ValueError:
+        errs.append(f"day_start: '{text}' is not a time like 05:00; using 05:00")
+        return 300
+
+
 def state_dir_for(data_dir) -> Path:
     if not data_dir:
         raise ValueError("Dispatcharr did not provide a data folder for this plugin")
@@ -155,5 +221,8 @@ def load_config(settings: dict, data_dir):
         check_minutes=_num(settings, "check_minutes", 360, 30, 10080, errs),
         state_dir=state_dir_for(data_dir),
         port=_num(settings, "port", 8800, 1024, 65535, errs),
+        library_folders=_folders(settings.get("library_folders"), errs),
+        time_zone=_time_zone(settings.get("time_zone"), errs),
+        day_start=_day_start(settings.get("day_start"), errs),
     )
     return cfg, errs
