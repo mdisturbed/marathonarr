@@ -45,7 +45,7 @@ def test_channel_key_is_url_safe_and_never_empty():
 def test_defaults(tmp_path):
     cfg, errs = load_config({}, tmp_path)
     assert errs == []
-    assert (cfg.group, cfg.start_number, cfg.order, cfg.height) == ("Marathonarr", 3100, "episodes", 1080)
+    assert (cfg.group, cfg.start_number, cfg.order, cfg.height) == ("Telecastarr", 3100, "episodes", 1080)
     assert (cfg.encoder, cfg.render_node, cfg.port, cfg.check_minutes) == ("auto", "/dev/dri/renderD128", 8800, 360)
     assert cfg.copy_when_matching is True and cfg.play_strm is True
     assert cfg.state_dir == tmp_path / "state"

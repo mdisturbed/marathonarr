@@ -11,8 +11,8 @@ from types import SimpleNamespace
 
 from .guide import ensure_guide_file
 
-EPG_SOURCE_NAME = "Marathonarr"
-TAG = "marathonarr"
+EPG_SOURCE_NAME = "Telecastarr"
+TAG = "telecastarr"
 GUIDE_REFRESH_HOURS = 6
 
 

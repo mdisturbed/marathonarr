@@ -21,12 +21,12 @@ def utc(t):
 def test_ensure_channel_creates_everything_once(tmp_path):
     guide = tmp_path / "guide.xml"
     m = fake_models()
-    ids = Adapter(m).ensure_channel(cs(), 3100, "Marathonarr", 8800, guide)
+    ids = Adapter(m).ensure_channel(cs(), 3100, "Telecastarr", 8800, guide)
     ch = m.Channel.objects.filter(id=ids["channel_id"]).first()
     st = m.Stream.objects.filter(id=ids["stream_id"]).first()
-    assert (ch.name, ch.channel_number, ch.channel_group.name) == ("Tulsa King", 3100, "Marathonarr")
+    assert (ch.name, ch.channel_number, ch.channel_group.name) == ("Tulsa King", 3100, "Telecastarr")
     assert st.url == "http://127.0.0.1:8800/ch/tulsa-king"
-    assert st.custom_properties == {"marathonarr": {"key": "tulsa-king"}}
+    assert st.custom_properties == {"telecastarr": {"key": "tulsa-king"}}
     assert st.stream_profile_id == m.StreamProfile.objects.filter(name="Proxy").first().id
     src = m.EPGSource.objects.first()
     assert (src.name, src.source_type, src.file_path, src.refresh_interval) == \
@@ -40,7 +40,7 @@ def test_ensure_again_updates_in_place_and_profiles_are_switched_on(tmp_path):
     m = fake_models()
     m.ChannelProfile.objects.create(name="Family")
     a, c = Adapter(m), cs()
-    c.dispatcharr = a.ensure_channel(c, 3100, "Marathonarr", 8800, tmp_path / "g.xml")
+    c.dispatcharr = a.ensure_channel(c, 3100, "Telecastarr", 8800, tmp_path / "g.xml")
     c.name = "Tulsa King (all seasons)"
     a.ensure_channel(c, 3105, "Library", 8801, tmp_path / "g.xml")
     assert m.Channel.objects.all().count() == 1 and m.Stream.objects.all().count() == 1
@@ -92,7 +92,7 @@ def test_guide_file_has_episode_numbers_and_escapes(tmp_path):
     special = Item("3", "Show", "", 60, "/z", season=0, episode=1)
     write_guide_file(tmp_path / "g.xml", [("3100", "Tulsa & Co", [(0, 60, ep), (60, 120, film), (120, 180, special)])])
     root = ET.parse(tmp_path / "g.xml").getroot()
-    assert root.get("generator-info-name") == "Marathonarr"
+    assert root.get("generator-info-name") == "Telecastarr"
     assert root.find("channel/display-name").text == "Tulsa & Co"
     progs = root.findall("programme")
     assert progs[0].find("sub-title").text == "Pilot" and progs[0].find("desc").text == "Bodies & <guns>"

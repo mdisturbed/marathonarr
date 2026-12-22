@@ -1,10 +1,10 @@
 {
   "manifest_version": 2,
-  "name": "Marathonarr",
+  "name": "Telecastarr",
   "version": "0.1.0",
   "description": "Turns folders of your own movies and shows into TV-style channels that play back to back on a loop, with guide data. Plays .strm files too.",
   "author": "mdisturbed",
-  "help_url": "https://github.com/mdisturbed/marathonarr#readme",
+  "help_url": "https://github.com/mdisturbed/telecastarr#readme",
   "license": "MIT",
   "min_dispatcharr_version": "v0.34.0",
   "capabilities": [
@@ -51,7 +51,7 @@
       "id": "group",
       "label": "Channel group",
       "type": "string",
-      "default": "Marathonarr"
+      "default": "Telecastarr"
     },
     {
       "id": "start_number",
@@ -171,7 +171,7 @@
       "description": "Deletes this plugin's channels and guide entries. Your files are not touched.",
       "confirm": {
         "required": true,
-        "title": "Remove all Marathonarr channels?",
+        "title": "Remove all Telecastarr channels?",
         "message": "This deletes the channels and guide entries this plugin created. Your media folders are not touched."
       }
     }

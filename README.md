@@ -1,4 +1,4 @@
-# Marathonarr (Dispatcharr plugin)
+# Telecastarr (Dispatcharr plugin)
 
 Turns folders of your own movies and shows into TV-style Dispatcharr channels. Each folder you list becomes one channel that plays its videos back to back on a loop, with guide data: show and episode titles, plots and episode numbers from `.nfo` files, or titles from the file names. Folders of `.strm` files play too, so a folder of archive.org links becomes a channel.
 
@@ -21,7 +21,7 @@ Requires Dispatcharr 0.34.0 or later. Built against 0.35.0. Uses plugin manifest
 - Your media folders. The plugin only reads them; the mapping can (and should) be read-only.
 - Anything it did not create. The plugin records the ID of every channel, stream and guide entry it makes and acts only on those. It refuses a channel number another channel already uses.
 
-Everything it writes stays in Dispatcharr's own data folder for the plugin (`/data/plugins/_data/marathonarr/`): its state file, the run-time cache and the guide file.
+Everything it writes stays in Dispatcharr's own data folder for the plugin (`/data/plugins/_data/telecastarr/`): its state file, the run-time cache and the guide file.
 
 ## Settings
 
@@ -29,7 +29,7 @@ Everything it writes stays in Dispatcharr's own data folder for the plugin (`/da
 |---|---|---|
 | Channels | empty | One per line: `Name = /folder`. Add `= 3105` to pin a number. A line with only `/folder` uses the folder's name |
 | Play order | Episodes in order | Or Shuffled (fixed order) |
-| Channel group | Marathonarr | Created if missing |
+| Channel group | Telecastarr | Created if missing |
 | Starting channel number | 3100 | YouTube Channels starts at 3000 |
 | Picture size | 1080p | 720p or 1080p; what every item is converted to |
 | Video conversion | Automatic | Automatic (Intel graphics if it works, else processor), Intel graphics, or Processor only |
@@ -55,7 +55,7 @@ Folder paths are paths inside the Dispatcharr container, for example `/library/T
 
 1. Take a Dispatcharr backup.
 2. Map your media folder into the Dispatcharr container read-only, for example `/mnt/user/data/media:/library:ro`. For Intel graphics, also pass `/dev/dri` into the container. Restart the container.
-3. On Dispatcharr's Plugins page choose Import, pick `marathonarr-<version>.zip`, enable the plugin and accept the listed capabilities. Restart the container once more, because Dispatcharr starts a plugin's listener only at container start.
+3. On Dispatcharr's Plugins page choose Import, pick `telecastarr-<version>.zip`, enable the plugin and accept the listed capabilities. Restart the container once more, because Dispatcharr starts a plugin's listener only at container start.
 4. List your folders, press Preview, then Apply. A scan starts by itself; press Status to follow it.
 
 ## Titles
@@ -69,7 +69,7 @@ Folder paths are paths inside the Dispatcharr container, for example `/library/T
 
 - Each watched channel that needs converting is one ffmpeg conversion. Intel graphics keeps that light; the processor can manage a few 1080p channels at once on a modern machine.
 - A viewer who is already watching keeps the playlist from when they tuned in; new files appear for them after they re-tune.
-- `.strm` files may only hold `http` or `https` addresses; anything else is skipped. ffmpeg and ffprobe open those addresses with the user agent `Marathonarr/<version>`.
+- `.strm` files may only hold `http` or `https` addresses; anything else is skipped. ffmpeg and ffprobe open those addresses with the user agent `Telecastarr/<version>`.
 - Exclude the plugin's group from other plugins that probe or rename channels.
 - Not in this version: titles from a media server's API, time-slot schedules, filler between items, posters in the guide, and the public domain sources (Internet Archive, NASA, Open Images, Library of Congress), which are planned for a later version.
 
@@ -77,14 +77,14 @@ Folder paths are paths inside the Dispatcharr container, for example `/library/T
 
 ```
 python3 -m pytest -q          # the playback tests need ffmpeg
-python3 scripts/build_zip.py  # writes dist/marathonarr-<version>.zip
+python3 scripts/build_zip.py  # writes dist/telecastarr-<version>.zip
 ```
 
 `plugin.json` is generated from the `Plugin` class by `scripts/gen_manifest.py`; edit `plugin.py`, not the manifest. The clock maths, guide writer, Dispatcharr records and local server come from [YouTube Channels](https://github.com/mdisturbed/dispatcharr-youtube-channels) 0.3.1; a fix to that shared code in one plugin should be copied to the other.
 
 ## Releasing
 
-1. Raise `VERSION` in `marathonarr/mtn/__init__.py` and run `python3 scripts/gen_manifest.py`.
+1. Raise `VERSION` in `telecastarr/mtn/__init__.py` and run `python3 scripts/gen_manifest.py`.
 2. Commit, then tag the commit `v<version>` and push the tag.
 3. The release workflow runs the tests, builds the zip and attaches it to a GitHub release for that tag.
 

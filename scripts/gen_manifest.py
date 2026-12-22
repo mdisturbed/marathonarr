@@ -1,9 +1,9 @@
-"""Write marathonarr/plugin.json from the Plugin class so the two never drift."""
+"""Write telecastarr/plugin.json from the Plugin class so the two never drift."""
 import json
 import sys
 from pathlib import Path
 
-root = Path(__file__).resolve().parents[1] / "marathonarr"
+root = Path(__file__).resolve().parents[1] / "telecastarr"
 sys.path.insert(0, str(root))
 from plugin import Plugin  # noqa: E402
 
@@ -13,7 +13,7 @@ manifest = {
     "version": Plugin.version,
     "description": Plugin.description,
     "author": Plugin.author,
-    "help_url": "https://github.com/mdisturbed/marathonarr#readme",
+    "help_url": "https://github.com/mdisturbed/telecastarr#readme",
     "license": "MIT",
     "min_dispatcharr_version": "v0.34.0",
     "capabilities": Plugin.capabilities,

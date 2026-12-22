@@ -52,7 +52,7 @@ class Runner:
                             height=self.plan["height"], encoder=encoder,
                             render_node=self.plan.get("render_node", "/dev/dri/renderD128"),
                             has_audio=seg.get("has_audio", True), ts_offset=ts,
-                            user_agent=self.plan.get("user_agent", "Marathonarr"))
+                            user_agent=self.plan.get("user_agent", "Telecastarr"))
         started = self._clock()
         self.proc = self._popen(args, stdout=self.out, stderr=subprocess.PIPE,
                                 stdin=subprocess.DEVNULL)

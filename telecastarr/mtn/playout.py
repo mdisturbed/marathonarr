@@ -212,7 +212,7 @@ class PlayoutServer:
         plan = runner_plan(present, idx, cur[1], height=settings["height"],
                            encoder=settings.get("encoder", "cpu"),
                            render_node=settings.get("render_node", "/dev/dri/renderD128"),
-                           user_agent=settings.get("user_agent", "Marathonarr"), loops=loops)
+                           user_agent=settings.get("user_agent", "Telecastarr"), loops=loops)
         return ["convert", json.dumps(plan), ".plan.json"], None
 
     def _serve(self, handler, chan_key: str) -> None:

@@ -1,4 +1,4 @@
-"""Marathonarr: loops your own media folders as TV-style Dispatcharr channels.
+"""Telecastarr: loops your own media folders as TV-style Dispatcharr channels.
 
 Nothing is started when this class is built: Dispatcharr builds it in every process. The
 long-running part (local playback and the regular rescan) starts in on_leader_acquired.
@@ -22,7 +22,7 @@ except ImportError:                     # run directly by the tests
 
 
 class Plugin:
-    name = "Marathonarr"
+    name = "Telecastarr"
     version = VERSION
     description = ("Turns folders of your own movies and shows into TV-style channels that play "
                    "back to back on a loop, with guide data. Plays .strm files too.")
@@ -46,7 +46,7 @@ class Plugin:
          "help_text": ("Episodes in order plays season by season, episode by episode; movies by "
                        "title. Shuffled mixes the items once and keeps that order, so the guide "
                        "stays stable.")},
-        {"id": "group", "label": "Channel group", "type": "string", "default": "Marathonarr"},
+        {"id": "group", "label": "Channel group", "type": "string", "default": "Telecastarr"},
         {"id": "start_number", "label": "Starting channel number", "type": "number", "default": 3100},
         {"id": "height", "label": "Picture size", "type": "select", "default": "1080",
          "options": [{"value": "720", "label": "720p"}, {"value": "1080", "label": "1080p"}],
@@ -90,7 +90,7 @@ class Plugin:
          "description": "What each channel holds, what is on now, and the last problem."},
         {"id": "remove", "label": "Remove", "button_label": "Remove", "button_color": "red",
          "description": "Deletes this plugin's channels and guide entries. Your files are not touched.",
-         "confirm": {"required": True, "title": "Remove all Marathonarr channels?",
+         "confirm": {"required": True, "title": "Remove all Telecastarr channels?",
                      "message": ("This deletes the channels and guide entries this plugin created. "
                                  "Your media folders are not touched.")}},
     ]
@@ -107,7 +107,7 @@ class Plugin:
     def run(self, action, params, context):
         action = (action or "").lower()
         logger = context.get("logger")
-        log = (lambda m: logger.info("marathonarr: %s", m)) if logger else (lambda m: None)
+        log = (lambda m: logger.info("telecastarr: %s", m)) if logger else (lambda m: None)
         try:
             cfg, errs = load_config(dict(context.get("settings") or {}), context.get("data_dir"))
             store = Store(cfg.state_dir)
@@ -148,13 +148,13 @@ class Plugin:
                     "message": rep.summary()}
         except Exception as exc:                       # report, never crash the task runner
             if logger:
-                logger.exception("marathonarr: %s failed", action)
+                logger.exception("telecastarr: %s failed", action)
             return {"status": "error", "message": f"{action} failed: {exc}"}
 
     # -- service ---------------------------------------------------------------------------
     def on_leader_acquired(self, context):
         logger = context.get("logger")
-        log = (lambda m: logger.info("marathonarr: %s", m)) if logger else (lambda m: None)
+        log = (lambda m: logger.info("telecastarr: %s", m)) if logger else (lambda m: None)
         get_settings, dispatch = context["get_settings"], context["dispatch_scheduled_task"]
         data_dir = context.get("data_dir")             # same storage as the actions use
 
@@ -162,7 +162,7 @@ class Plugin:
             run_service(stop_event=stop_event, get_settings=get_settings, dispatch=dispatch,
                         log=log, data_dir=data_dir)
 
-        context["start_service"](target, name="marathonarr")
+        context["start_service"](target, name="telecastarr")
 
     def on_leader_lost(self, context):
         return None                                    # the service closes itself on its stop event

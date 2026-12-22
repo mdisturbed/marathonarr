@@ -66,7 +66,7 @@ def test_preview_counts_files_and_changes_nothing(tmp_path):
     cfg, errs, store, ad = setup(tmp_path, channels=None)
     cfg2, errs2 = load_config({"channels": cfg_lines(tmp_path) + "\nGone = /nope"}, tmp_path / "data")
     text = preview_text(cfg2, errs2, store, ad)
-    assert "Tulsa King would get channel 3100 in group 'Marathonarr', playing 3 video file(s)" in text
+    assert "Tulsa King would get channel 3100 in group 'Telecastarr', playing 3 video file(s)" in text
     assert "Archive would get channel 3101" in text and "0 video file(s) and 1 .strm file(s)" in text
     assert "PROBLEM: Gone: /nope is not a folder" in text and "Nothing was changed." in text
     assert ad.m.Channel.objects.all().count() == 0 and not cfg.state_dir.exists()

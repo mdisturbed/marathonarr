@@ -27,7 +27,7 @@ from .state import StateError, Store, replace_items
 
 GUIDE_HOURS = 48
 MAX_GUIDE_ROWS = 1500          # per channel
-USER_AGENT = f"Marathonarr/{VERSION} (+https://github.com/mdisturbed/marathonarr)"
+USER_AGENT = f"Telecastarr/{VERSION} (+https://github.com/mdisturbed/telecastarr)"
 
 
 @dataclass

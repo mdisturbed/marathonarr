@@ -144,7 +144,7 @@ def load_config(settings: dict, data_dir):
         height = 1080
     cfg = Config(
         channels=channels,
-        group=(str(settings.get("group") or "").strip() or "Marathonarr"),
+        group=(str(settings.get("group") or "").strip() or "Telecastarr"),
         start_number=_num(settings, "start_number", 3100, 1, 99999, errs),
         order=_choice(settings, "order", "episodes", ORDERS, errs),
         height=height,

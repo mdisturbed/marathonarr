@@ -10,7 +10,7 @@ from mtn.dispatcharr import Adapter
 from plugin import Plugin
 from test_service import cfg_lines, fake_run, library
 
-ROOT = Path(__file__).resolve().parents[1] / "marathonarr"
+ROOT = Path(__file__).resolve().parents[1] / "telecastarr"
 
 
 def make(tmp_path, channels=None):
@@ -29,7 +29,7 @@ def make(tmp_path, channels=None):
 def test_manifest_matches_the_plugin_class():
     man = json.loads((ROOT / "plugin.json").read_text())
     assert man["manifest_version"] == 2
-    assert (man["name"], man["version"]) == (Plugin.name, Plugin.version) == ("Marathonarr", mtn.VERSION)
+    assert (man["name"], man["version"]) == (Plugin.name, Plugin.version) == ("Telecastarr", mtn.VERSION)
     assert man["fields"] == Plugin.fields and man["actions"] == Plugin.actions
     assert man["capabilities"] == Plugin.capabilities
     assert man["min_dispatcharr_version"] == "v0.34.0" and man["license"] == "MIT"
@@ -55,7 +55,7 @@ def test_fields_and_defaults():
     assert set(by_id) == {"channels", "order", "group", "start_number", "height", "encoder",
                           "copy_when_matching", "play_strm", "check_minutes", "render_node", "port"}
     assert (by_id["group"]["default"], by_id["start_number"]["default"], by_id["port"]["default"]) == \
-        ("Marathonarr", 3100, 8800)
+        ("Telecastarr", 3100, 8800)
     assert (by_id["height"]["default"], by_id["encoder"]["default"], by_id["order"]["default"]) == \
         ("1080", "auto", "episodes")
     assert by_id["play_strm"]["default"] is True and by_id["copy_when_matching"]["default"] is True
@@ -118,7 +118,7 @@ def test_leader_hook_starts_one_named_service(tmp_path):
            "data_dir": str(tmp_path), "logger": logging.getLogger("t"),
            "start_service": lambda target, name=None: started.update(target=target, name=name)}
     Plugin().on_leader_acquired(ctx)
-    assert started["name"] == "marathonarr" and callable(started["target"])
+    assert started["name"] == "telecastarr" and callable(started["target"])
     stop = threading.Event()
     stop.set()
     started["target"](stop)                       # returns at once when told to stop

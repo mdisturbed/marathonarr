@@ -37,8 +37,8 @@ def test_parse_probe_skips_cover_art_and_rejects_audio_only():
 
 
 def test_probe_args_for_addresses_send_a_user_agent_and_time_out():
-    args = probe_args("https://archive.org/x.mp4", True, "Marathonarr/0.1.0")
-    assert args[args.index("-user_agent") + 1] == "Marathonarr/0.1.0" and "-rw_timeout" in args
+    args = probe_args("https://archive.org/x.mp4", True, "Telecastarr/0.1.0")
+    assert args[args.index("-user_agent") + 1] == "Telecastarr/0.1.0" and "-rw_timeout" in args
     assert "-user_agent" not in probe_args("/m/x.mkv", False)
 
 

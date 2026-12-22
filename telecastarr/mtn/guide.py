@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
 
-GENERATOR = "Marathonarr"
+GENERATOR = "Telecastarr"
 
 
 def _stamp(ts: float) -> str:

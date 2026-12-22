@@ -8,7 +8,7 @@ import pytest
 from media import HAVE_FFMPEG, make_clip, probe_streams
 from mtn.runner import Runner
 
-RUNNER = Path(__file__).resolve().parents[1] / "marathonarr" / "mtn" / "runner.py"
+RUNNER = Path(__file__).resolve().parents[1] / "telecastarr" / "mtn" / "runner.py"
 
 
 class FakeProc:

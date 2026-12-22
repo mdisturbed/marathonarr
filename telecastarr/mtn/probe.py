@@ -7,7 +7,7 @@ import subprocess
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-USER_AGENT = "Marathonarr"           # the version is added by the caller
+USER_AGENT = "Telecastarr"           # the version is added by the caller
 FILE_TIMEOUT = 60
 URL_TIMEOUT = 90
 

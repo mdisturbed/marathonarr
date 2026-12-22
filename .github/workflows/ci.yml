@@ -24,7 +24,7 @@ jobs:
       - name: Manifest matches plugin.py
         run: |
           python scripts/gen_manifest.py
-          git diff --exit-code marathonarr/plugin.json
+          git diff --exit-code telecastarr/plugin.json
       - name: Tests
         run: python -m pytest -q
       - name: Zip builds

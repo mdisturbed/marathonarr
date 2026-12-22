@@ -17,7 +17,7 @@ jobs:
           python-version: "3.13"
       - name: Tag must match the plugin version
         run: |
-          version=$(python -c "import json; print(json.load(open('marathonarr/plugin.json'))['version'])")
+          version=$(python -c "import json; print(json.load(open('telecastarr/plugin.json'))['version'])")
           if [ "v$version" != "$GITHUB_REF_NAME" ]; then
             echo "Tag $GITHUB_REF_NAME does not match plugin version $version"; exit 1
           fi
@@ -32,10 +32,10 @@ jobs:
       - name: Build zip
         run: |
           python scripts/build_zip.py
-          git diff --exit-code marathonarr/plugin.json
+          git diff --exit-code telecastarr/plugin.json
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "dist/marathonarr-$VERSION.zip" \
-            --title "Marathonarr $VERSION" --generate-notes
+          gh release create "$GITHUB_REF_NAME" "dist/telecastarr-$VERSION.zip" \
+            --title "Telecastarr $VERSION" --generate-notes
