@@ -45,6 +45,14 @@ class Entry:
     season: int | None = None
     episode: int | None = None
     year: int | None = None
+    media: str = "video"                       # "movie", "episode" or "video" (unknown)
+    genres: tuple = ()
+    rating: str = ""                           # as written, e.g. "Rated PG-13", "US:TV-PG"
+    collection: str = ""                       # movie set, e.g. "Rocky Collection"
+    actors: tuple = ()
+    directors: tuple = ()
+    tags: tuple = ()
+    month_day: tuple | None = None             # (month, day) of release or air date
 
 
 class FolderError(Exception):
@@ -102,7 +110,8 @@ def _int(text):
 
 def _xml_root(path: Path):
     """Parse a small local XML file. Files that declare a DTD or entities are refused, so a
-    hostile .nfo cannot expand entities; nothing is fetched from outside."""
+    hostile .nfo cannot expand entities; nothing is fetched from outside. A file holding more
+    than one root element (older Kodi multi-episode files) yields its first one."""
     if path.stat().st_size > MAX_NFO_BYTES:
         return None
     with open(path, "rb") as fh:
@@ -110,45 +119,98 @@ def _xml_root(path: Path):
     if b"<!DOCTYPE" in raw.upper() or b"<!ENTITY" in raw.upper():
         return None
     end = raw.rfind(b">")             # some writers add a URL line after the XML
-    return ET.fromstring(raw[:end + 1]) if end >= 0 else None
+    if end < 0:
+        return None
+    raw = raw[:end + 1]
+    try:
+        return ET.fromstring(raw)
+    except ET.ParseError:
+        body = re.sub(rb"^\s*<\?xml[^>]*\?>", b"", raw)
+        wrapped = ET.fromstring(b"<nfos>" + body + b"</nfos>")
+        return wrapped[0] if len(wrapped) else None
+
+
+def _texts(root, tag) -> tuple:
+    out = []
+    for el in root.findall(tag):
+        if el.text and el.text.strip() and el.text.strip() not in out:
+            out.append(el.text.strip())
+    return tuple(out)
+
+
+def _date(text: str):
+    """(year, month, day) from 'yyyy-mm-dd', or (year, None, None), or None."""
+    m = re.match(r"^\s*(\d{4})(?:-(\d{1,2})-(\d{1,2}))?", text or "")
+    if not m:
+        return None
+    return int(m.group(1)), (int(m.group(2)) if m.group(2) else None), (int(m.group(3)) if m.group(3) else None)
+
+
+def _common(root) -> dict:
+    """Fields Kodi, Emby and Jellyfin write the same way in movie, episode and show files."""
+    out: dict = {}
+    text = lambda t: (root.findtext(t) or "").strip()
+    out["genres"] = _texts(root, "genre")
+    out["tags"] = _texts(root, "tag")
+    out["directors"] = _texts(root, "director")
+    out["actors"] = tuple(n for n in (_texts(root, "actor/name")) if n)
+    out["rating"] = text("mpaa")
+    st = root.find("set")
+    if st is not None:                        # <set><name>X</name></set>, or older <set>X</set>
+        out["collection"] = (st.findtext("name") or st.text or "").strip()
+    out["description"] = text("plot") or text("outline")
+    return out
 
 
 def read_nfo(path: Path) -> dict:
-    """Fields from a Kodi-style .nfo: <episodedetails> or <movie>. Empty dict if unreadable."""
+    """Fields from a Kodi-style .nfo: <episodedetails>, <movie> or <musicvideo>. Empty if unreadable."""
     try:
         root = _xml_root(path)
     except (OSError, ET.ParseError, ValueError):
         return {}
     if root is None or root.tag not in ("episodedetails", "movie", "musicvideo"):
         return {}
-
-    def text(tag):
-        el = root.find(tag)
-        return (el.text or "").strip() if el is not None and el.text else ""
-
-    out: dict = {}
+    text = lambda t: (root.findtext(t) or "").strip()
+    out = _common(root)
     if root.tag == "episodedetails":
+        out["media"] = "episode"
         out["sub_title"] = text("title")
         out["title"] = text("showtitle")
         out["season"], out["episode"] = _int(text("season")), _int(text("episode"))
+        when = _date(text("aired")) or _date(text("premiered"))
     else:
+        out["media"] = "movie" if root.tag == "movie" else "video"
         out["title"] = text("title")
-        out["year"] = _int(text("year")) or _int(text("premiered")[:4])
-    out["description"] = text("plot") or text("outline")
-    return {k: v for k, v in out.items() if v not in ("", None)}
+        # <year> is deprecated in Kodi 20 in favour of <premiered>; read both.
+        when = _date(text("premiered")) or _date(text("year")) or _date(text("releasedate"))
+    if when:
+        out["year"] = when[0]
+        if when[1] and when[2]:
+            out["month_day"] = (when[1], when[2])
+    return {k: v for k, v in out.items() if v not in ("", None, ())}
+
+
+def read_show_nfo(path: Path) -> dict:
+    """Show-level fields from tvshow.nfo. Episodes take genre and rating from here, as Kodi does."""
+    try:
+        root = _xml_root(path)
+    except (OSError, ET.ParseError, ValueError):
+        return {}
+    if root is None or root.tag != "tvshow":
+        return {}
+    out = _common(root)
+    out["title"] = (root.findtext("title") or "").strip()
+    when = _date((root.findtext("premiered") or "").strip()) or _date((root.findtext("year") or "").strip())
+    if when:
+        out["show_year"] = when[0]
+    out.pop("collection", None)
+    return {k: v for k, v in out.items() if v not in ("", None, ())}
 
 
 def show_title(folder: Path) -> str:
-    """<title> from tvshow.nfo in the channel folder, if there is one."""
+    """<title> from tvshow.nfo in a folder, if there is one."""
     nfo = folder / "tvshow.nfo"
-    try:
-        root = _xml_root(nfo) if nfo.is_file() else None
-        el = root.find("title") if root is not None else None
-        if root is not None and root.tag == "tvshow" and el is not None and el.text:
-            return el.text.strip()
-    except (OSError, ET.ParseError, ValueError):
-        pass
-    return ""
+    return read_show_nfo(nfo).get("title", "") if nfo.is_file() else ""
 
 
 def read_strm(path: Path) -> str | None:
@@ -173,9 +235,40 @@ def _is_extra(rel_parts, stem: str) -> bool:
     return bool(EXTRA_SUFFIX.search(stem))
 
 
-def scan(folder, play_strm: bool = True, limit: int = 20000):
+def _find_show(directory: Path, root: Path, cache: dict) -> dict:
+    """Show fields from the nearest tvshow.nfo at or above directory, no higher than root."""
+    d = directory
+    chain = []
+    while True:
+        if d in cache:
+            found = cache[d]
+            break
+        chain.append(d)
+        nfo = d / "tvshow.nfo"
+        if nfo.is_file():
+            found = read_show_nfo(nfo)
+            break
+        if d == root or d.parent == d:
+            found = {}
+            break
+        d = d.parent
+    for c in chain:
+        cache[c] = found
+    return found
+
+
+def _movie_nfo(p: Path, siblings: int) -> dict:
+    """<video>.nfo, or movie.nfo when the folder holds a single video, as Jellyfin writes it."""
+    own = read_nfo(p.with_suffix(".nfo"))
+    if own or siblings != 1:
+        return own
+    return read_nfo(p.parent / "movie.nfo")
+
+
+def scan(folder, play_strm: bool = True, limit: int = 20000, id_prefix: str = ""):
     """Entries for every playable file under folder, in no particular order.
 
+    id_prefix keeps item ids unique when several library folders are scanned together.
     Raises FolderError when the folder cannot be read at all.
     """
     root = Path(folder)
@@ -186,40 +279,52 @@ def scan(folder, play_strm: bool = True, limit: int = 20000):
         next(os.scandir(root), None)
     except OSError as exc:
         raise FolderError(f"cannot read {root}: {exc.strerror or exc}") from exc
-    show = show_title(root)
+    shows: dict = {}
     out = []
     for dirpath, dirnames, filenames in os.walk(root, onerror=None, followlinks=False):
         dirnames[:] = sorted(d for d in dirnames
                              if d.lower() not in EXTRA_DIRS and not d.startswith("."))
-        for fn in sorted(filenames):
-            p = Path(dirpath) / fn
-            ext = p.suffix.lower()
-            if ext not in VIDEO_EXT and not (ext == STRM_EXT and play_strm):
-                continue
-            if fn.startswith("."):
-                continue
+        here = Path(dirpath)
+        videos = [fn for fn in sorted(filenames) if not fn.startswith(".")
+                  and (Path(fn).suffix.lower() in VIDEO_EXT or (Path(fn).suffix.lower() == STRM_EXT and play_strm))
+                  and not _is_extra((fn,), Path(fn).stem)]
+        for fn in videos:
+            p = here / fn
             rel = p.relative_to(root)
             if _is_extra(rel.parts, p.stem):
                 continue
-            if ext == STRM_EXT:
+            if p.suffix.lower() == STRM_EXT:
                 url = read_strm(p)
                 if not url:
                     continue
                 kind, target = "url", url
             else:
                 kind, target = "file", str(p)
-            parent, grand = p.parent.name, p.parent.parent.name
-            info = parse_name(p.stem, parent, grand)
-            info.update(read_nfo(p.with_suffix(".nfo")))
-            title = info.get("title") or show or p.stem
-            if show and info.get("episode") is not None:
-                title = show
-            out.append(Entry(item_id=item_id(rel.as_posix()), path=target, kind=kind,
-                             source_file=str(p), title=title,
+            info = parse_name(p.stem, p.parent.name, p.parent.parent.name)
+            info.update(_movie_nfo(p, len(videos)))
+            show = _find_show(p.parent, root, shows)
+            is_episode = info.get("episode") is not None or info.get("media") == "episode"
+            if is_episode and show:
+                info["title"] = show.get("title") or info.get("title")
+                for k in ("genres", "rating", "tags", "actors"):
+                    if not info.get(k) and show.get(k):
+                        info[k] = show[k]
+                if not info.get("year") and show.get("show_year"):
+                    info["year"] = show["show_year"]
+            media = info.get("media") or ("episode" if is_episode else "movie" if info.get("year") else "video")
+            if media == "video" and is_episode:
+                media = "episode"
+            out.append(Entry(item_id=item_id(id_prefix + rel.as_posix()), path=target, kind=kind,
+                             source_file=str(p), title=info.get("title") or p.stem,
                              sub_title=info.get("sub_title", ""),
                              description=info.get("description", ""),
                              season=info.get("season"), episode=info.get("episode"),
-                             year=info.get("year")))
+                             year=info.get("year"), media=media,
+                             genres=tuple(info.get("genres") or ()), rating=info.get("rating", ""),
+                             collection=info.get("collection", ""),
+                             actors=tuple(info.get("actors") or ()),
+                             directors=tuple(info.get("directors") or ()),
+                             tags=tuple(info.get("tags") or ()), month_day=info.get("month_day")))
             if len(out) >= limit:
                 return out
     return out
@@ -244,3 +349,31 @@ def shuffle_order(entries, seed: str):
     """A fixed shuffle: each item's place comes from its own id, so adding a file does not
     reshuffle the rest and the guide stays stable."""
     return sorted(entries, key=lambda e: hashlib.sha1(f"{seed}:{e.item_id}".encode()).hexdigest())
+
+
+def year_order(entries):
+    """Oldest first; items without a year go last. Episodes of one show stay in order."""
+    def k(e):
+        return (e.year or 10**4, _natural(e.title), e.season if e.season is not None else -1,
+                e.episode if e.episode is not None else 10**6, _natural(e.source_file))
+    return sorted(entries, key=k)
+
+
+def title_order(entries):
+    """A to Z by title; episodes of one show stay in order."""
+    def k(e):
+        return (_natural(e.title), e.season if e.season is not None else -1,
+                e.episode if e.episode is not None else 10**6, _natural(e.source_file))
+    return sorted(entries, key=k)
+
+
+def order_entries(entries, order: str, seed: str):
+    """Play order for a channel. In episode order a channel with several shows lets the shows
+    take turns: every show's first episode, then every show's second, and so on."""
+    if order == "shuffle":
+        return shuffle_order(entries, seed)
+    if order == "year":
+        return year_order(entries)
+    if order == "title":
+        return title_order(entries)
+    return episode_order(entries)

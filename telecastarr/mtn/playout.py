@@ -23,8 +23,9 @@ import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
-from .encode import can_copy, concat_script, copy_args
-from .schedule import now_playing
+from .encode import can_copy, concat_programmes, concat_script, copy_args
+from .schedule import now_playing, scheduled_programmes
+from .state import schedule_from_dict
 
 MAX_ENTRIES = 2000
 RUNNER = Path(__file__).resolve().with_name("runner.py")
@@ -57,6 +58,31 @@ def runner_plan(items, index: int, offset: float, *, height: int, encoder: str, 
             for n, it in enumerate(order)]
     return {"segments": segs, "loops": loops, "height": height, "encoder": encoder,
             "render_node": render_node, "user_agent": user_agent}
+
+
+def programmes_plan(progs, now: float, *, height: int, encoder: str, render_node: str,
+                    user_agent: str) -> dict:
+    """Runner plan for a programme list [(start, end, item)], joined in at now."""
+    segs = []
+    for n, (start, end, it) in enumerate(progs):
+        offset = max(0.0, now - start) if n == 0 else 0.0
+        segs.append({"src": it.path, "is_url": it.kind == "url", "duration": it.duration,
+                     "has_audio": it.has_audio, "offset": offset, "length": max(0.1, end - start - offset)})
+    return {"segments": segs, "loops": 1, "height": height, "encoder": encoder,
+            "render_node": render_node, "user_agent": user_agent}
+
+
+def upcoming(state, cs, settings: dict, now: float, hours: float = 24.0):
+    """What a scheduled channel plays from now: [(start, end, Item)], at most 2000 programmes."""
+    blocks, default = schedule_from_dict(cs.schedule)
+    pools = {}
+    for key in {b.pool for b in blocks} | {default}:
+        if state.has(key):
+            p = state.channel(key)
+            pools[key] = (p.items, p.anchor)
+    progs = scheduled_programmes(blocks, default, pools, settings.get("time_zone", ""),
+                                 settings.get("day_start", 300), now, now + hours * 3600)
+    return progs[:MAX_ENTRIES]
 
 
 STREAM_HEADERS = (b"HTTP/1.0 200 OK\r\nContent-Type: video/mp2t\r\n"
@@ -196,8 +222,10 @@ class PlayoutServer:
     def _present(it) -> bool:
         return it.kind == "url" or os.path.isfile(it.path)
 
-    def command_for(self, cs, settings: dict, now: float):
+    def command_for(self, cs, settings: dict, now: float, state=None):
         """(argv, plan file text, plan suffix) for a viewer tuning in now, or (None, message)."""
+        if cs.source == "schedule":
+            return self._scheduled(cs, settings, now, state)
         cur = now_playing(cs.items, cs.anchor, now)
         if cur is None:
             return None, "nothing to play on this channel yet; press Refresh"
@@ -215,6 +243,19 @@ class PlayoutServer:
                            user_agent=settings.get("user_agent", "Telecastarr"), loops=loops)
         return ["convert", json.dumps(plan), ".plan.json"], None
 
+    def _scheduled(self, cs, settings, now, state):
+        progs = [p for p in upcoming(state, cs, settings, now) if self._present(p[2])]
+        if not progs or progs[0][0] > now + 1:
+            return None, "nothing to play on this channel yet; press Refresh"
+        items = [p[2] for p in progs]
+        if settings.get("copy_when_matching", True) and can_copy(items):
+            return ["copy", concat_programmes(progs, now), ".ffconcat"], None
+        plan = programmes_plan(progs, now, height=settings["height"],
+                               encoder=settings.get("encoder", "cpu"),
+                               render_node=settings.get("render_node", "/dev/dri/renderD128"),
+                               user_agent=settings.get("user_agent", "Telecastarr"))
+        return ["convert", json.dumps(plan), ".plan.json"], None
+
     def _serve(self, handler, chan_key: str) -> None:
         try:
             state = self._state_loader()
@@ -223,7 +264,10 @@ class PlayoutServer:
             return handler._text(503, f"library unavailable: {exc}")
         if not state.has(chan_key):
             return handler._text(404, "unknown channel")
-        chosen, problem = self.command_for(state.channel(chan_key), settings, self._clock())
+        cs = state.channel(chan_key)
+        if cs.hidden or cs.off_until:
+            return handler._text(404, "this channel is not on the air")
+        chosen, problem = self.command_for(cs, settings, self._clock(), state)
         if chosen is None:
             return handler._text(503, problem)
         if handler.command == "HEAD":

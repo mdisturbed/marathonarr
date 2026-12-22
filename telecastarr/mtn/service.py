@@ -11,6 +11,7 @@ import fcntl
 import os
 import threading
 import time
+from datetime import date, datetime
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -19,11 +20,12 @@ from .config import Config, load_config
 from .dispatcharr import AdapterError
 from .encode import can_copy, detect_encoder
 from .guide import write_guide_file
-from .playout import PlayoutServer
+from .playout import PlayoutServer, upcoming
 from .probe import ProbeCache, ProbeError
-from .schedule import Item, now_playing, programmes
+from .rules import matches, next_start, on_air, window_for
+from .schedule import Item, _local_tz, now_playing, programmes
 from .sources import folder as folder_source
-from .state import StateError, Store, replace_items
+from .state import StateError, Store, replace_items, schedule_to_dict
 
 GUIDE_HOURS = 48
 MAX_GUIDE_ROWS = 1500          # per channel
@@ -77,9 +79,81 @@ def assign_numbers(specs, start_number: int, recorded: dict) -> dict:
     return out
 
 
+def today_for(cfg: Config, now: float):
+    """The calendar day in the plugin's time zone, for holiday windows."""
+    return datetime.fromtimestamp(now, _local_tz(cfg.time_zone)).date()
+
+
+def _day(d) -> str:
+    return f"{d:%a %b} {d.day}"
+
+
+def signature(spec) -> str:
+    """What a channel plays from; when it changes, the channel starts its loop over."""
+    if spec.source == "folder":
+        return spec.target
+    if spec.source == "smart":
+        return "smart:" + repr(spec.rule.filters)
+    return "schedule"
+
+
+def order_for(cfg: Config, spec) -> str:
+    return (spec.rule.options.order if spec.rule and spec.rule.options.order else None) or cfg.order
+
+
+def season_text(spec, today) -> str:
+    """'' for a channel with no dates, otherwise when it is on the air."""
+    if not spec.dates:
+        return ""
+    if on_air(spec.dates, today):
+        for y in (today.year - 1, today.year):
+            s, e = window_for(spec.dates, y)
+            if s <= today <= e:
+                return f"on the air now, until {_day(e)}"
+        return "on the air now"
+    nxt = next_start(spec.dates, today)
+    return f"off the air until {_day(nxt)}" if nxt else "off the air"
+
+
+class Library:
+    """Scans each library folder once per run and hands each channel its own entries."""
+
+    def __init__(self, cfg: Config):
+        self.cfg, self._scans = cfg, {}
+
+    def _scan(self, root: str):
+        if root not in self._scans:
+            try:
+                self._scans[root] = folder_source.scan(root, play_strm=self.cfg.play_strm,
+                                                       id_prefix=root.rstrip("/") + "/")
+            except folder_source.FolderError as exc:
+                self._scans[root] = exc
+        got = self._scans[root]
+        if isinstance(got, Exception):
+            raise got
+        return got
+
+    def entries(self, spec):
+        """Entries for a folder or smart channel. Raises FolderError when a folder can't be read,
+        so a channel keeps what it had rather than shrinking because a drive is missing."""
+        if spec.source == "folder":
+            return folder_source.scan(spec.target, play_strm=self.cfg.play_strm)
+        if not self.cfg.library_folders:
+            raise folder_source.FolderError("no library folders are set yet (see Library folders)")
+        out = []
+        for root in self.cfg.library_folders:
+            out.extend(e for e in self._scan(root) if matches(e, spec.rule.filters))
+        return out
+
+
+def _own(cfg: Config):
+    """Channels that get a Dispatcharr channel of their own (pools for schedules don't)."""
+    return [s for s in cfg.channels if not s.hidden]
+
+
 def _plan(cfg: Config, st, adapter):
     recorded = {cs.key: cs.dispatcharr.get("number") for cs in st.channels()}
-    numbers = assign_numbers(cfg.channels, cfg.start_number, recorded)
+    numbers = assign_numbers(_own(cfg), cfg.start_number, recorded)
     owned = {cs.dispatcharr.get("channel_id") for cs in st.channels()} - {None}
     clashes = adapter.number_clashes(sorted(set(numbers.values())), owned)
     wanted = {s.key for s in cfg.channels}
@@ -87,35 +161,60 @@ def _plan(cfg: Config, st, adapter):
     return numbers, clashes, dropped
 
 
-def _quick_count(target: str, play_strm: bool):
-    """(video files, .strm files) under a folder, or an error message."""
-    try:
-        entries = folder_source.scan(target, play_strm=play_strm)
-    except folder_source.FolderError as exc:
-        return None, str(exc)
+def _counts(entries) -> str:
     strm = sum(1 for e in entries if e.kind == "url")
-    return (len(entries) - strm, strm), None
+    what = f"{len(entries) - strm} video file(s)"
+    return what + (f" and {strm} .strm file(s)" if strm else "")
 
 
-def preview_text(cfg: Config, parse_errors, store: Store, adapter) -> str:
+def _pool_names(spec) -> str:
+    sched = spec.rule.schedule
+    names = []
+    for n in [b.pool_name for b in sched.blocks] + [sched.default_name]:
+        if n and n not in names:
+            names.append(n)
+    return ", ".join(names)
+
+
+def preview_text(cfg: Config, parse_errors, store: Store, adapter, clock=time.time) -> str:
     try:
         st = store.read()
     except StateError as exc:
         return f"Cannot read the plugin's state: {exc}"
     numbers, clashes, dropped = _plan(cfg, st, adapter)
-    lines = []
+    today, lib, lines = today_for(cfg, clock()), Library(cfg), []
     for s in cfg.channels:
-        n = numbers[s.key]
-        counts, err = _quick_count(s.target, cfg.play_strm)
-        if n in clashes:
+        n = numbers.get(s.key)
+        verb = "keeps" if st.has(s.key) and not st.channel(s.key).hidden else "would get"
+        if n is not None and n in clashes:
             lines.append(f"PROBLEM: {s.name} wants channel {n}, already used by '{clashes[n]}'.")
-        elif err:
-            lines.append(f"PROBLEM: {s.name}: {err}")
-        else:
-            verb = "keeps" if st.has(s.key) else "would get"
-            what = f"{counts[0]} video file(s)" + (f" and {counts[1]} .strm file(s)" if counts[1] else "")
-            lines.append(f"{s.name} {verb} channel {n} in group '{cfg.group}', playing {what} "
-                         f"from {s.target}.")
+            continue
+        if s.source == "schedule":
+            blocks = len(s.rule.schedule.blocks)
+            lines.append(f"{s.name} {verb} channel {n} in group '{cfg.group}', following a schedule of "
+                         f"{blocks} block(s) that plays {_pool_names(s)}.")
+            continue
+        try:
+            entries = lib.entries(s)
+        except folder_source.FolderError as exc:
+            lines.append(f"PROBLEM: {s.name}: {exc}")
+            continue
+        if s.source == "smart" and not entries:
+            lines.append(f"PROBLEM: {s.name}: nothing in your library folders matches.")
+            continue
+        where = f"from {s.target}" if s.source == "folder" else "from your library folders"
+        order = order_for(cfg, s)
+        if s.hidden:
+            lines.append(f"{s.name} is a pool for schedules, with {_counts(entries)} {where} "
+                         f"({order} order). It gets no channel of its own.")
+            continue
+        line = (f"{s.name} {verb} channel {n} in group '{cfg.group}', playing {_counts(entries)} "
+                f"{where}")
+        line += f" ({order} order)." if s.source == "smart" or order != cfg.order else "."
+        season = season_text(s, today)
+        if season:
+            line += f" It is {season}."
+        lines.append(line)
     lines += [f"{cs.name or cs.key} would be removed (no longer in settings). Your files are never touched."
               for cs in dropped]
     lines += [f"PROBLEM: {e}" for e in parse_errors]
@@ -125,7 +224,52 @@ def preview_text(cfg: Config, parse_errors, store: Store, adapter) -> str:
     return "\n".join(lines)
 
 
-def apply_channels(cfg: Config, parse_errors, store: Store, adapter):
+def _source_problem(cfg: Config, spec):
+    if spec.source == "folder" and not os.path.isdir(spec.target):
+        return (f"{spec.target} is not a folder this container can see "
+                "(is the media folder mapped into the Dispatcharr container?)")
+    if spec.source == "smart":
+        if not cfg.library_folders:
+            return "no library folders are set yet (see Library folders)"
+        missing = [f for f in cfg.library_folders if not os.path.isdir(f)]
+        if missing:
+            return (f"library folder {missing[0]} is not a folder this container can see "
+                    "(is it mapped into the Dispatcharr container?)")
+    return None
+
+
+def _sync(cfg: Config, spec, number, store: Store, adapter, today):
+    """Bring one channel's state and its Dispatcharr channel in line. Returns (done, problem)."""
+    with store.txn() as st:
+        was_new = not st.has(spec.key)
+        cs = st.channel(spec.key)
+        sig = signature(spec)
+        if cs.target and cs.target != sig:
+            cs.items, cs.last_scan = [], None             # plays from somewhere else: start over
+        cs.name, cs.source, cs.target = spec.name, spec.source, sig
+        cs.schedule = schedule_to_dict(spec.rule.schedule) if spec.source == "schedule" else {}
+        cs.hidden = spec.hidden
+        if spec.hidden:
+            adapter.remove_channel(cs.dispatcharr)
+            cs.dispatcharr, cs.off_until = {}, None
+            return f"{spec.name} is a pool for schedules (no channel of its own)", None
+        if spec.dates and not on_air(spec.dates, today):
+            nxt = next_start(spec.dates, today)
+            adapter.remove_channel(cs.dispatcharr)
+            cs.dispatcharr, cs.off_until = {"number": number}, nxt.isoformat() if nxt else None
+            when = f" until {_day(nxt)}" if nxt else ""
+            return f"{spec.name} is off the air{when}; channel {number} is kept for it", None
+        cs.off_until = None
+        try:
+            cs.dispatcharr = adapter.ensure_channel(cs, number, cfg.group, cfg.port, guide_path(cfg))
+        except AdapterError as exc:
+            if was_new:
+                st.remove_channel(spec.key)
+            return None, f"{spec.name}: {exc}"
+    return f"{spec.name} -> channel {number}", None
+
+
+def apply_channels(cfg: Config, parse_errors, store: Store, adapter, clock=time.time):
     """Create or update the Dispatcharr channels. Returns (done lines, problem lines)."""
     done, problems = [], list(parse_errors)
     try:
@@ -133,32 +277,24 @@ def apply_channels(cfg: Config, parse_errors, store: Store, adapter):
     except StateError as exc:
         return [], [str(exc)] + problems
     numbers, clashes, dropped = _plan(cfg, st, adapter)
+    today = today_for(cfg, clock())
     for s in cfg.channels:
-        n = numbers[s.key]
-        if n in clashes:
+        n = numbers.get(s.key)
+        if n is not None and n in clashes:
             problems.append(f"{s.name}: channel number {n} is already used by '{clashes[n]}'")
             continue
-        if not os.path.isdir(s.target):
-            problems.append(f"{s.name}: {s.target} is not a folder this container can see "
-                            "(is the media folder mapped into the Dispatcharr container?)")
+        err = _source_problem(cfg, s)
+        if err:
+            problems.append(f"{s.name}: {err}")
             continue
         try:
-            with store.txn() as st:
-                cs = st.channel(s.key)
-                was_new = not cs.dispatcharr
-                if cs.target and cs.target != s.target:
-                    cs.items, cs.last_scan = [], None     # a different folder: start over
-                cs.name, cs.source, cs.target = s.name, s.source, s.target
-                try:
-                    cs.dispatcharr = adapter.ensure_channel(cs, n, cfg.group, cfg.port, guide_path(cfg))
-                except AdapterError as exc:
-                    if was_new:
-                        st.remove_channel(s.key)
-                    problems.append(f"{s.name}: {exc}")
-                    continue
-            done.append(f"{s.name} -> channel {n}")
+            line, prob = _sync(cfg, s, n, store, adapter, today)
         except Exception as exc:                      # a Dispatcharr write failed; keep going
-            problems.append(f"{s.name}: {exc}")
+            line, prob = None, f"{s.name}: {exc}"
+        if line:
+            done.append(line)
+        if prob:
+            problems.append(prob)
     for cs in dropped:
         with store.txn() as st:
             adapter.remove_channel(st.channel(cs.key).dispatcharr)
@@ -172,8 +308,7 @@ def apply_channels(cfg: Config, parse_errors, store: Store, adapter):
 
 def build_items(entries, probes: ProbeCache, order: str, seed: str, log):
     """Measure each entry and return (items in play order, number skipped, first problem)."""
-    ordered = folder_source.episode_order(entries) if order == "episodes" else \
-        folder_source.shuffle_order(entries, seed)
+    ordered = folder_source.order_entries(entries, order, seed)
     items, skipped, first = [], 0, None
     for e in ordered:
         try:
@@ -212,6 +347,27 @@ def refresh_once(cfg: Config, store: Store, adapter, clock=time.time, log=None, 
             fcntl.flock(lock, fcntl.LOCK_UN)
 
 
+def _seasons(cfg: Config, store: Store, adapter, today, rep, log):
+    """Put dated channels on or off the air when their window opens or closes."""
+    st = store.read()
+    turning = [s for s in cfg.channels if s.dates and not s.hidden and st.has(s.key)
+               and on_air(s.dates, today) != bool(st.channel(s.key).dispatcharr.get("channel_id"))]
+    if not turning:
+        return
+    numbers, clashes, _ = _plan(cfg, st, adapter)
+    for s in turning:
+        n = numbers.get(s.key)
+        if n in clashes:
+            rep.per_channel[s.name] = f"cannot come on the air: channel {n} is used by '{clashes[n]}'"
+            continue
+        try:
+            line, prob = _sync(cfg, s, n, store, adapter, today)
+        except Exception as exc:
+            line, prob = None, str(exc)
+        log(f"seasonal: {line or prob}")
+        rep.per_channel[s.name] = line or prob
+
+
 def _refresh_locked(cfg, store, adapter, clock, log, progress, rep, run):
     try:
         st = store.read()
@@ -222,16 +378,18 @@ def _refresh_locked(cfg, store, adapter, clock, log, progress, rep, run):
     encoder, note = detect_encoder(cfg.encoder, cfg.render_node, **extra)
     with store.txn() as st:
         st.encoder, st.encoder_note = encoder, note
+    _seasons(cfg, store, adapter, today_for(cfg, clock()), rep, log)
     probes = ProbeCache(cfg.state_dir / "probe-cache.json", user_agent=USER_AGENT, **extra)
     wanted = {s.key: s for s in cfg.channels}
-    keys = [k for k in st.keys() if k in wanted]
+    keys = [k for k in st.keys() if k in wanted and wanted[k].source != "schedule"]
+    lib = Library(cfg)
     seen_files: set = set()
     for n, key in enumerate(keys):
         spec = wanted[key]
         if progress:
             progress(int(100 * n / max(1, len(keys))), f"Scanning {spec.name}")
         try:
-            entries = folder_source.scan(spec.target, play_strm=cfg.play_strm)
+            entries = lib.entries(spec)
         except folder_source.FolderError as exc:
             with store.txn() as st:
                 st.channel(key).last_error = str(exc)
@@ -239,22 +397,26 @@ def _refresh_locked(cfg, store, adapter, clock, log, progress, rep, run):
             continue
         seen_files.update(e.source_file for e in entries)
         before = probes.measured
-        items, skipped, first = build_items(entries, probes, cfg.order, spec.key, log)
+        items, skipped, first = build_items(entries, probes, order_for(cfg, spec), spec.key, log)
         probes.save()
         now = clock()
+        none_msg = ("nothing in your library folders matches" if spec.source == "smart"
+                    else "no playable files found")
         with store.txn() as st:
             cs = st.channel(key)
             replace_items(cs, items, now)
             cs.last_scan, cs.skipped = now, skipped
             cs.last_error = (f"{skipped} file(s) could not be played, first: {first}" if skipped
-                             else None) if items else (first or "no playable files found")
+                             else None) if items else (first or none_msg)
         msg = f"{len(items)} item(s), {_hours(sum(i.duration for i in items))}"
         if probes.measured - before:
             msg += f", {probes.measured - before} measured"
         if skipped:
             msg += f", {skipped} skipped ({first})"
         if not items:
-            msg = "no playable files found" + (f" ({first})" if first else "")
+            msg = none_msg + (f" ({first})" if first else "")
+        if spec.name in rep.per_channel:
+            msg = f"{rep.per_channel[spec.name]}; {msg}"
         rep.per_channel[spec.name] = msg
     probes.forget_missing(seen_files)
     probes.save()
@@ -264,10 +426,16 @@ def _refresh_locked(cfg, store, adapter, clock, log, progress, rep, run):
     return rep
 
 
+def _guide_rows(cfg, st, cs, now):
+    if cs.source == "schedule":
+        return upcoming(st, cs, playout_settings(cfg, st), now, GUIDE_HOURS)[:MAX_GUIDE_ROWS]
+    return programmes(cs.items, cs.anchor, now, now + GUIDE_HOURS * 3600)[:MAX_GUIDE_ROWS]
+
+
 def _write_guides(cfg, store, adapter, now, rep, log):
     st = store.read()
-    listed = [(cs, programmes(cs.items, cs.anchor, now, now + GUIDE_HOURS * 3600)[:MAX_GUIDE_ROWS])
-              for cs in st.channels() if cs.dispatcharr.get("epg_data_id")]
+    listed = [(cs, _guide_rows(cfg, st, cs, now)) for cs in st.channels()
+              if cs.dispatcharr.get("epg_data_id")]
     try:
         write_guide_file(guide_path(cfg), [(str(cs.dispatcharr.get("number")), cs.name or cs.key, progs)
                                            for cs, progs in listed])
@@ -282,6 +450,18 @@ def _write_guides(cfg, store, adapter, now, rep, log):
             rep.per_channel[name] = rep.per_channel.get(name, "") + f" (guide not written: {exc})"
 
 
+def _on_now(cfg, st, cs, now) -> str:
+    if cs.source == "schedule":
+        progs = upcoming(st, cs, playout_settings(cfg, st), now, 1)
+        it = progs[0][2] if progs and progs[0][0] <= now + 1 else None
+    else:
+        cur = now_playing(cs.items, cs.anchor, now)
+        it = cs.items[cur[0]] if cur else None
+    if it is None:
+        return "nothing yet (press Refresh)"
+    return it.title + (f" - {it.sub_title}" if it.sub_title else "")
+
+
 def status_text(cfg: Config, store: Store, clock=time.time) -> str:
     try:
         st = store.read()
@@ -291,15 +471,22 @@ def status_text(cfg: Config, store: Store, clock=time.time) -> str:
         return "Not set up yet. List your folders, then press Preview and Apply."
     now, lines = clock(), []
     for cs in st.channels():
-        cur = now_playing(cs.items, cs.anchor, now)
-        if cur:
-            it = cs.items[cur[0]]
-            on = it.title + (f" - {it.sub_title}" if it.sub_title else "")
+        name = cs.name or cs.key
+        if cs.hidden:
+            line = (f"{name} (pool for schedules, no channel of its own): {len(cs.items)} item(s), "
+                    f"{_hours(cs.total_seconds())} loop")
+        elif cs.source == "schedule":
+            line = (f"{name}, channel {cs.dispatcharr.get('number', '?')}: follows its schedule; "
+                    f"on now: {_on_now(cfg, st, cs, now)}")
         else:
-            on = "nothing yet (press Refresh)"
-        mode = "joined as is" if cfg.copy_when_matching and can_copy(cs.items) else "converted while playing"
-        line = (f"{cs.name or cs.key}, channel {cs.dispatcharr.get('number', '?')}: {len(cs.items)} item(s), "
-                f"{_hours(cs.total_seconds())} loop, {mode}; on now: {on}")
+            mode = ("joined as is" if cfg.copy_when_matching and can_copy(cs.items)
+                    else "converted while playing")
+            line = (f"{name}, channel {cs.dispatcharr.get('number', '?')}: {len(cs.items)} item(s), "
+                    f"{_hours(cs.total_seconds())} loop, {mode}")
+            if cs.off_until:
+                line += f"; off the air until {_day(date.fromisoformat(cs.off_until))}"
+            else:
+                line += f"; on now: {_on_now(cfg, st, cs, now)}"
         if cs.last_scan:
             line += f"; scanned {int((now - cs.last_scan) / 60)} min ago"
         if cs.last_error:
@@ -336,7 +523,8 @@ def playout_settings(cfg: Config, st) -> dict:
     # "Processor only" applies at once; otherwise use what the last scan found to work.
     encoder = "cpu" if cfg.encoder == "cpu" else (st.encoder or ("vaapi" if cfg.encoder == "vaapi" else "cpu"))
     return {"height": cfg.height, "encoder": encoder, "render_node": cfg.render_node,
-            "copy_when_matching": cfg.copy_when_matching, "user_agent": USER_AGENT}
+            "copy_when_matching": cfg.copy_when_matching, "user_agent": USER_AGENT,
+            "time_zone": cfg.time_zone, "day_start": cfg.day_start}
 
 
 def run_service(stop_event, get_settings, dispatch, log, data_dir, clock=time.time,

@@ -52,7 +52,8 @@ class Runner:
                             height=self.plan["height"], encoder=encoder,
                             render_node=self.plan.get("render_node", "/dev/dri/renderD128"),
                             has_audio=seg.get("has_audio", True), ts_offset=ts,
-                            user_agent=self.plan.get("user_agent", "Telecastarr"))
+                            user_agent=self.plan.get("user_agent", "Telecastarr"),
+                            length=seg.get("length"))
         started = self._clock()
         self.proc = self._popen(args, stdout=self.out, stderr=subprocess.PIPE,
                                 stdin=subprocess.DEVNULL)
@@ -84,12 +85,14 @@ class Runner:
                 code, err, took = self._one(seg, ts, "cpu")
                 if self.stopping or viewer_left(code, err):
                     return 0
+            planned = float(seg["length"]) if seg.get("length") else \
+                max(0.0, float(seg.get("duration", 0.0)) - float(seg.get("offset", 0.0)))
             if code == 0:
                 failures = 0
-                ts += max(0.0, float(seg.get("duration", 0.0)) - float(seg.get("offset", 0.0)))
+                ts += planned
             else:
                 failures += 1
-                ts += min(took, max(0.0, float(seg.get("duration", 0.0)) - float(seg.get("offset", 0.0))))
+                ts += min(took, planned)
                 if failures >= MAX_FAILURES or failures >= len(order):
                     return 3
         return 0
