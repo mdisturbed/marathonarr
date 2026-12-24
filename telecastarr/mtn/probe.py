@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -95,6 +96,8 @@ class ProbeCache:
 
     @staticmethod
     def _stamp(source_file: str, target: str) -> str:
+        if source_file == target and re.match(r"https?://", target, re.I):
+            return "web"                       # a public domain video: its address is its name
         try:
             st = os.stat(source_file)
         except OSError:

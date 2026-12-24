@@ -26,6 +26,8 @@ from .probe import ProbeCache, ProbeError
 from .rules import matches, next_start, on_air, window_for
 from .schedule import Item, _local_tz, now_playing, programmes
 from .sources import folder as folder_source
+from .sources import public
+from .sources.web import Cache, SourceError, Web
 from .state import StateError, Store, replace_items, schedule_to_dict
 
 GUIDE_HOURS = 48
@@ -93,9 +95,13 @@ def signature(spec) -> str:
     """What a channel plays from; when it changes, the channel starts its loop over."""
     if spec.source == "folder":
         return spec.target
+    if spec.source == "schedule":
+        return "schedule"
+    f = spec.rule.filters
+    extra = f" not match {f.not_words!r}" if f.not_words else ""
     if spec.source == "smart":
-        return "smart:" + repr(spec.rule.filters)
-    return "schedule"
+        return "smart:" + repr(f) + extra
+    return f"{spec.source}:{spec.target}|{f.years}|{f.words!r}" + extra
 
 
 def order_for(cfg: Config, spec) -> str:
@@ -121,11 +127,16 @@ def season_text(spec, today) -> str:
     return f"off the air until {_day(nxt)}" if nxt else "off the air"
 
 
-class Library:
-    """Scans each library folder once per run and hands each channel its own entries."""
+def web_cache_path(cfg: Config) -> Path:
+    return cfg.state_dir / "web-cache.json"
 
-    def __init__(self, cfg: Config):
-        self.cfg, self._scans = cfg, {}
+
+class Library:
+    """Scans each library folder once per run and hands each channel its own entries. Public
+    domain channels get theirs from the web client, which remembers what the sites said."""
+
+    def __init__(self, cfg: Config, web: Web | None = None, today=None):
+        self.cfg, self.web, self.today, self._scans = cfg, web, today, {}
 
     def _scan(self, root: str):
         if root not in self._scans:
@@ -140,8 +151,11 @@ class Library:
         return got
 
     def entries(self, spec):
-        """Entries for a folder or smart channel. Raises FolderError when a folder can't be read,
+        """Entries for a channel. Raises FolderError or SourceError when a folder or site can't be read,
         so a channel keeps what it had rather than shrinking because a drive is missing."""
+        if spec.web:
+            wanted = spec.rule.options.items or self.cfg.web_items
+            return public.entries(self.web, spec, signature(spec), wanted, self.today)
         if spec.source == "folder":
             return folder_source.scan(spec.target, play_strm=self.cfg.play_strm)
         if not self.cfg.library_folders:
@@ -182,13 +196,29 @@ def _pool_names(spec) -> str:
     return ", ".join(names)
 
 
-def preview_text(cfg: Config, parse_errors, store: Store, adapter, clock=time.time) -> str:
+def _preview_web(cfg, s, web, verb, n) -> str:
+    """Preview's line for a public domain channel: one search, nothing kept."""
+    try:
+        found = public.count(web, s)
+    except SourceError as exc:
+        return f"PROBLEM: {s.name}: {exc}"
+    wanted = s.rule.options.items or cfg.web_items
+    size = f"at least {wanted} at a time, changing a little every day"
+    if s.hidden:
+        return (f"{s.name} is a pool for schedules: {found}, {size} ({order_for(cfg, s)} order). It gets "
+                "no channel of its own.")
+    return (f"{s.name} {verb} channel {n} in group '{cfg.group}': {found}; {size} "
+            f"({order_for(cfg, s)} order).")
+
+
+def preview_text(cfg: Config, parse_errors, store: Store, adapter, clock=time.time, web=None) -> str:
     try:
         st = store.read()
     except StateError as exc:
         return f"Cannot read the plugin's state: {exc}"
     numbers, clashes, dropped = _plan(cfg, st, adapter)
     today, lib, lines = today_for(cfg, clock()), Library(cfg), []
+    web = web or Web(Cache(web_cache_path(cfg), read_only=True), USER_AGENT, clock=clock, timeout=15, tries=1)
     for s in cfg.channels:
         n = numbers.get(s.key)
         verb = "keeps" if st.has(s.key) and not st.channel(s.key).hidden else "would get"
@@ -199,6 +229,10 @@ def preview_text(cfg: Config, parse_errors, store: Store, adapter, clock=time.ti
             blocks = len(s.rule.schedule.blocks)
             lines.append(f"{s.name} {verb} channel {n} in group '{cfg.group}', following a schedule of "
                          f"{blocks} block(s) that plays {_pool_names(s)}.")
+            continue
+        if s.web:
+            line, season = _preview_web(cfg, s, web, verb, n), season_text(s, today)
+            lines.append(line + (f" It is {season}." if season and not s.hidden else ""))
             continue
         try:
             entries = lib.entries(s)
@@ -332,8 +366,8 @@ def build_items(entries, probes: ProbeCache, order: str, seed: str, log, listed=
 
 
 def refresh_once(cfg: Config, store: Store, adapter, clock=time.time, log=None, progress=None,
-                 run=None, logo_fetch=None) -> RefreshReport:
-    """Rescan folders, measure new files, check the encoder, rewrite guides."""
+                 run=None, logo_fetch=None, web=None) -> RefreshReport:
+    """Rescan folders and public domain sources, measure new files, check the encoder, rewrite guides."""
     log = log or (lambda msg: None)
     rep = RefreshReport()
     try:
@@ -348,7 +382,7 @@ def refresh_once(cfg: Config, store: Store, adapter, clock=time.time, log=None, 
             rep.busy = True
             return rep
         try:
-            return _refresh_locked(cfg, store, adapter, clock, log, progress, rep, run, logo_fetch)
+            return _refresh_locked(cfg, store, adapter, clock, log, progress, rep, run, logo_fetch, web)
         finally:
             fcntl.flock(lock, fcntl.LOCK_UN)
 
@@ -438,7 +472,23 @@ def _logos(cfg, store, adapter, found: dict, now: float, log, rep, fetch=None):
                 c2.dispatcharr["logo_id"] = logo_id
 
 
-def _refresh_locked(cfg, store, adapter, clock, log, progress, rep, run, logo_fetch=None):
+def _save_web(web, now, log) -> None:
+    try:
+        web.cache.save(now)
+    except OSError as exc:
+        log(f"web cache: {exc}")
+
+
+def _keep_on_air(cs, items: list, now: float) -> list:
+    """A public domain channel swaps videos every day. The one on the air now stays until the
+    next scan after it ends, so nobody's film stops half-way."""
+    cur = now_playing(cs.items, cs.anchor, now)
+    if not items or cur is None or any(i.video_id == cs.items[cur[0]].video_id for i in items):
+        return items
+    return [cs.items[cur[0]]] + items
+
+
+def _refresh_locked(cfg, store, adapter, clock, log, progress, rep, run, logo_fetch=None, web=None):
     try:
         st = store.read()
     except StateError as exc:
@@ -452,8 +502,13 @@ def _refresh_locked(cfg, store, adapter, clock, log, progress, rep, run, logo_fe
     probes = ProbeCache(cfg.state_dir / "probe-cache.json", user_agent=USER_AGENT, **extra)
     wanted = {s.key: s for s in cfg.channels}
     keys = [k for k in st.keys() if k in wanted and wanted[k].source != "schedule"]
-    lib = Library(cfg)
+    # Your own folders first: they are ready sooner than anything that has to be asked for online.
+    keys.sort(key=lambda k: wanted[k].web)
+    if web is None:
+        web = Web(Cache(web_cache_path(cfg)), USER_AGENT, clock=clock)
+    lib = Library(cfg, web, today_for(cfg, clock()))
     seen_files: set = set()
+    unread = False
     found: dict = {}
     for n, key in enumerate(keys):
         spec = wanted[key]
@@ -461,7 +516,9 @@ def _refresh_locked(cfg, store, adapter, clock, log, progress, rep, run, logo_fe
             progress(int(100 * n / max(1, len(keys))), f"Scanning {spec.name}")
         try:
             entries = lib.entries(spec)
-        except folder_source.FolderError as exc:
+        except (folder_source.FolderError, SourceError) as exc:
+            unread = True
+            _save_web(web, clock(), log)
             with store.txn() as st:
                 st.channel(key).last_error = str(exc)
             rep.per_channel[spec.name] = f"not scanned: {exc} (still playing what it had)"
@@ -473,13 +530,17 @@ def _refresh_locked(cfg, store, adapter, clock, log, progress, rep, run, logo_fe
                                              listed_for(spec))
         probes.save()
         now = clock()
+        if spec.web:
+            _save_web(web, now, log)
+            items = _keep_on_air(store.read().channel(key), items, now)
         none_msg = ("nothing in your library folders matches" if spec.source == "smart"
+                    else f"no licensed video at {public.label(spec.source)} matches{public.hint(spec.source)}" if spec.web
                     else "no playable files found")
         with store.txn() as st:
             cs = st.channel(key)
             replace_items(cs, items, now)
             cs.last_scan, cs.skipped = now, skipped
-            cs.last_error = (f"{skipped} file(s) could not be played, first: {first}" if skipped
+            cs.last_error = (f"{skipped} {'video' if spec.web else 'file'}(s) could not be played, first: {first}" if skipped
                              else None) if items else (first or none_msg)
         msg = f"{len(items)} item(s), {_hours(sum(i.duration for i in items))}"
         if probes.measured - before:
@@ -491,7 +552,8 @@ def _refresh_locked(cfg, store, adapter, clock, log, progress, rep, run, logo_fe
         if spec.name in rep.per_channel:
             msg = f"{rep.per_channel[spec.name]}; {msg}"
         rep.per_channel[spec.name] = msg
-    probes.forget_missing(seen_files)
+    if not unread:                 # a drive or site that is away for now keeps its measurements
+        probes.forget_missing(seen_files)
     probes.save()
     _logos(cfg, store, adapter, found, clock(), log, rep, fetch=logo_fetch)
     _write_guides(cfg, store, adapter, clock(), rep, log)
@@ -559,7 +621,7 @@ def status_text(cfg: Config, store: Store, clock=time.time) -> str:
     except StateError as exc:
         return f"Cannot read the plugin's state: {exc}"
     if not st.keys():
-        return "Not set up yet. List your folders, then press Preview and Apply."
+        return "Not set up yet. List your channels, then press Preview and Apply."
     now, lines = clock(), []
     for cs in st.channels():
         name = cs.name or cs.key
@@ -577,6 +639,8 @@ def status_text(cfg: Config, store: Store, clock=time.time) -> str:
                 line += f"; off the air until {_day(date.fromisoformat(cs.off_until))}"
             else:
                 line += f"; on now: {_on_now(cfg, st, cs, now)}"
+        if cs.source in public.SOURCES:
+            line += f"; from {public.label(cs.source)}"
         if (cs.logo or {}).get("note") and not cs.hidden:
             line += f"; logo {cs.logo['note']}" if cs.logo.get("url") else f"; no logo: {cs.logo['note']}"
         if cs.last_scan:
@@ -596,7 +660,7 @@ def remove_all(cfg: Config, store: Store, adapter) -> str:
     for cs in channels:
         adapter.remove_channel(cs.dispatcharr)
     adapter.remove_epg_source_if_empty()
-    for name in ("state.json", "probe-cache.json", "guide.xml"):
+    for name in ("state.json", "probe-cache.json", "web-cache.json", "guide.xml"):
         with contextlib.suppress(OSError):
             (cfg.state_dir / name).unlink()
     return (f"Removed {len(channels)} channel(s) and their guide entries, and cleared the plugin's "

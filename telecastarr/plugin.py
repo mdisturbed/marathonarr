@@ -1,4 +1,4 @@
-"""Telecastarr: loops your own media folders as TV-style Dispatcharr channels.
+"""Telecastarr: loops your own media folders and public domain films as TV-style Dispatcharr channels.
 
 Nothing is started when this class is built: Dispatcharr builds it in every process. The
 long-running part (local playback and the regular rescan) starts in on_leader_acquired.
@@ -26,13 +26,16 @@ class Plugin:
     version = VERSION
     description = ("Turns your own movies and shows into TV-style channels with guide data: whole "
                    "folders, smart picks from your library (decade, genre, family, actor...), "
-                   "holiday channels and weekly schedules. Plays .strm files too.")
+                   "holiday channels and weekly schedules. Also makes channels from public domain "
+                   "and Creative Commons films at the Internet Archive, NASA, Open Images and the "
+                   "Library of Congress.")
     author = "mdisturbed"
 
     fields = [
         {"id": "about", "label": "How it works", "type": "info",
          "description": ("List your channels, press Preview, then Apply. A channel can loop one "
-                         "folder, pick from your whole library (smart:), or follow a weekly "
+                         "folder, pick from your whole library (smart:), play public domain "
+                         "films (archive:, nasa:, openimages:, loc:), or follow a weekly "
                          "schedule built from other channels (schedule:). Titles, genres, "
                          "ratings and years come from .nfo files or file names. Folders must be "
                          "mapped into the Dispatcharr container; the plugin only reads them. Only "
@@ -42,12 +45,17 @@ class Plugin:
                          "80s Movies = smart: kind movies; decade 1980s; order shuffle\n"
                          "Cartoons = smart: genre Animation; family; hidden\n"
                          "Sitcoms = smart: kind shows; genre Comedy; hidden\n"
+                         "Film Noir = archive: collection:Film_Noir; years 1940-1959\n"
+                         "Space = nasa: apollo\n"
                          "Saturday TV = schedule: Sat 07:00-12:00 Cartoons; daily 19:00-23:00 Sitcoms"),
          "help_text": ("One per line: Name = what it plays. Add = 3105 at the end to pin a channel "
                        "number. What it plays is a folder, smart: followed by filters (kind, "
                        "decade, years, genre, not genre, family, rating, collection, actor, "
                        "director, tag, match, in), or schedule: followed by time blocks that name "
-                       "other channels. After a folder or smart: you can add order (episodes, "
+                       "other channels. Public domain channels are archive: and a search, nasa: and "
+                       "a search, openimages: newsreels or nature, and loc: for the National Film "
+                       "Registry; they take years, match, not match and items. After any but "
+                       "schedule: you can add order (episodes, "
                        "shuffle, year, title), dates (thanksgiving..newyear, 12-01..12-25) and "
                        "hidden (a pool for schedules with no channel of its own). Separate the "
                        "parts with semicolons. The README lists every option.")},
@@ -92,10 +100,17 @@ class Plugin:
                        "buffer to play from; then it plays at normal speed. 0 turns it off. To "
                        "have viewers start that far back, set Dispatcharr's New Client Buffer "
                        "(Settings, Proxy) to the same number.")},
+        {"id": "web_items", "label": "Videos per public domain channel", "type": "number",
+         "default": 20,
+         "help_text": ("How many videos an archive:, nasa:, openimages: or loc: channel holds at a "
+                       "time. A few are swapped every day, and a channel of short clips takes more. "
+                       "Add items 40 to a channel's line to set its own. Videos play from their own "
+                       "sites and nothing is stored. Only items marked public domain or Creative "
+                       "Commons play; that label is the uploader's or the site's own claim, and "
+                       "these videos carry no age ratings.")},
         {"id": "play_strm", "label": "Play .strm files", "type": "boolean", "default": True,
-         "help_text": ("A .strm file holds a web address; the plugin plays that address. This is "
-                       "the only reason the plugin connects to the internet. Turn off to play "
-                       "local files only.")},
+         "help_text": ("A .strm file holds a web address; the plugin plays that address. "
+                       "Turn off to skip these files.")},
         {"id": "time_zone", "label": "Time zone for schedules", "type": "string", "default": "",
          "placeholder": "America/New_York",
          "help_text": ("Used for schedule: blocks and holiday dates. Leave empty to use the "
@@ -126,8 +141,8 @@ class Plugin:
                          "then starts a scan.")},
         {"id": "refresh", "label": "Rescan now", "button_label": "Rescan", "button_color": "blue",
          "async": True,
-         "description": ("Scans the folders and measures new files. Runs in the background; it "
-                         "also runs by itself.")},
+         "description": ("Scans the folders and public domain sources and measures new files. Runs in "
+                         "the background; it also runs by itself.")},
         {"id": "status", "label": "Status", "button_label": "Status", "button_color": "gray",
          "description": "What each channel holds, what is on now, and the last problem."},
         {"id": "remove", "label": "Remove", "button_label": "Remove", "button_color": "red",
@@ -137,8 +152,9 @@ class Plugin:
                                  "Your media folders are not touched.")}},
     ]
 
-    # outbound_network: only ffmpeg and ffprobe open the addresses inside the user's own .strm
-    # files. No other connection is made. Nothing is installed or bundled.
+    # outbound_network: the addresses inside the user's own .strm files, show logos from TVmaze,
+    # and, only for channels that name them, the four public domain sources (mtn/sources).
+    # Nothing is installed or bundled.
     capabilities = ["persistent_service", "network_listener", "subprocess", "outbound_network",
                     "background_tasks"]
 
@@ -176,7 +192,7 @@ class Plugin:
                         except Exception as exc:
                             log(f"could not queue a scan: {exc}")
                     lines.append("A scan has started; press Status to follow it." if queued else
-                                 "Press Rescan to scan the folders, then Status to follow it.")
+                                 "Press Rescan to scan them, then Status to follow it.")
                 status = "ok" if done and not problems else "partial" if done else "error"
                 return {"status": status, "message": "\n".join(lines) or "Nothing to do."}
             if not store.read().keys():
@@ -184,7 +200,7 @@ class Plugin:
             rep = refresh_once(cfg, store, adapter, log=log, progress=context.get("report_progress"))
             if rep.busy:
                 return {"status": "ok", "message": rep.summary()}
-            bad = any(("skipped" in v or "no playable" in v or "not scanned" in v)
+            bad = any(("skipped" in v or "no playable" in v or "not scanned" in v or "matches" in v)
                       for v in rep.per_channel.values())
             return {"status": "error" if rep.problem else "partial" if bad else "ok",
                     "message": rep.summary()}
