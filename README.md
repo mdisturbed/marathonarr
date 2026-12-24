@@ -1,5 +1,7 @@
 # Telecastarr (Dispatcharr plugin)
 
+<img src="telecastarr/logo.png" alt="Telecastarr" width="128">
+
 Turns your own movies and shows into TV-style Dispatcharr channels with guide data. A channel can loop one folder, pick from your whole library by decade, genre, rating, franchise, actor or tag, come on the air only for a holiday season, or follow a weekly schedule such as Saturday morning cartoons and evening sitcoms. Titles, plots, episode numbers, genres and ratings come from `.nfo` files, or titles from the file names. Folders of `.strm` files play too, so a folder of archive.org links becomes a channel.
 
 It is a plugin, not another app: there is no ErsatzTV or media server in the middle. Dispatcharr reads your files through a read-only folder mapping, and the plugin's own ffmpeg plays them.
@@ -40,6 +42,7 @@ Everything it writes stays in Dispatcharr's own data folder for the plugin (`/da
 | Join matching files without converting | on | Turn off if such a channel stutters between items |
 | Play .strm files | on | Off plays local files only |
 | Look up show logos | on | Show logos from TVmaze for channels that play one TV show |
+| Start buffer (seconds) | 30 | When a channel starts, this much is sent at once so Dispatcharr has a buffer, then it plays at normal speed. 0 turns it off. See [Start buffer](#start-buffer) |
 | Rescan folders every (minutes) | 360 | |
 | Intel graphics device | /dev/dri/renderD128 | |
 | Local port | 8800 | Inside the container only. YouTube Channels uses 8799 |
@@ -88,7 +91,15 @@ Saturday TV = schedule: Sat 07:00-12:00 Cartoons; weekdays 19:00-23:00 Sitcoms; 
 | `director` | `director John Hughes` | Any of these directors |
 | `tag` | `tag christmas` | Any of these tags |
 | `match` | `match christmas, santa` | Any of these whole words in the title, collection, tags or genres |
-| `in` | `in /library/Movies/Kids` | Only files under these folders |
+| `in` | `in /library/Movies/Kids, /library/TV/Bluey/Season 1/Bluey - S01E05.mkv` | Only these files, and files under these folders |
+
+A handpicked channel lists its files and folders with `in` and plays them in that order with `order listed`:
+
+```
+Christmas Night = smart: in /library/movies/Elf (2003), /library/tv/Bluey/Season 2/Bluey - S02E50 - Christmas Swim.mkv, /library/tv/Rugrats; order listed
+```
+
+A file listed twice, or listed and also inside a listed folder, plays once, at its first place. A path with a comma in it can't go in an `in` list, because commas separate the entries.
 
 Episodes take their genre, rating, tags and actors from the show's `tvshow.nfo`, and their year from the episode's air date or the show's first air date.
 
@@ -96,7 +107,7 @@ Episodes take their genre, rating, tags and actors from the show's `tvshow.nfo`,
 
 | Option | Example | Effect |
 |---|---|---|
-| `order` | `order shuffle` | `episodes`, `shuffle`, `year` (oldest first) or `title` (A to Z). Overrides **Play order** |
+| `order` | `order shuffle` | `episodes`, `shuffle`, `year` (oldest first), `title` (A to Z), or `listed` (smart channels with `in`: the files and folders in the order you list them, a folder's episodes in order). Overrides **Play order** |
 | `dates` | `dates thanksgiving..newyear` | On the air only between these days each year (see below). Off the air, the channel is removed from Dispatcharr and keeps its number for next time; a rescan puts it back on when its window opens |
 | `hidden` | `hidden` | A pool for schedules: scanned and measured, but no channel of its own. Also `pool` |
 | `logo` | `logo https://example.org/tk.png` | The channel's logo, by its web address. Works on schedule lines too |
@@ -122,6 +133,10 @@ Days for `dates` are `MM-DD` (`12-01..12-26`) or a holiday name: `newyear`, `val
 - a file whose video is in another codec (an HEVC season on an H.264 channel) has only its video converted to the channel's codec, at its own size, on Intel graphics where it can.
 
 Status says how many items on a channel have a part converted. **Convert everything to one format** makes every item H.264, AAC stereo, 30 fps and the chosen picture size.
+
+## Start buffer
+
+A channel plays at normal speed, so on its own Dispatcharr only ever holds a few seconds of it. With **Start buffer** at 30, the first 30 seconds go out as fast as they can be read when the channel starts, and after that it plays at normal speed, staying 30 seconds ahead. To have viewers start that far back, so a hiccup in reading or converting is covered, set **New Client Buffer** in Dispatcharr's Settings, Proxy, to the same number, and keep **Buffer Chunk TTL** (under Show Advanced Settings) above it; its default of 60 is enough for 30. That Dispatcharr setting applies to all your channels, not only these.
 
 ## Logos
 

@@ -48,22 +48,22 @@ class Runner:
         if self.proc is not None and self.proc.poll() is None:
             self.proc.terminate()
 
-    def _args(self, seg: dict, ts: float, encoder: str) -> list:
+    def _args(self, seg: dict, ts: float, encoder: str, burst: float = 0.0) -> list:
         if seg.get("direct"):
             return direct_args(seg["src"], is_url=seg.get("is_url", False),
                                offset=seg.get("offset", 0.0), plan=seg["direct"], encoder=encoder,
                                render_node=self.plan.get("render_node", "/dev/dri/renderD128"),
                                ts_offset=ts, user_agent=self.plan.get("user_agent", "Telecastarr"),
-                               length=seg.get("length"))
+                               length=seg.get("length"), burst=burst)
         return convert_args(seg["src"], is_url=seg.get("is_url", False), offset=seg.get("offset", 0.0),
                             height=self.plan["height"], encoder=encoder,
                             render_node=self.plan.get("render_node", "/dev/dri/renderD128"),
                             has_audio=seg.get("has_audio", True), ts_offset=ts,
                             user_agent=self.plan.get("user_agent", "Telecastarr"),
-                            length=seg.get("length"))
+                            length=seg.get("length"), burst=burst)
 
-    def _one(self, seg: dict, ts: float, encoder: str):
-        args = self._args(seg, ts, encoder)
+    def _one(self, seg: dict, ts: float, encoder: str, burst: float = 0.0):
+        args = self._args(seg, ts, encoder, burst)
         started = self._clock()
         self.proc = self._popen(args, stdout=self.out, stderr=subprocess.PIPE,
                                 stdin=subprocess.DEVNULL)
@@ -80,6 +80,10 @@ class Runner:
             return 2
         loops = max(1, int(self.plan.get("loops", 1)))
         ts, failures = 0.0, 0
+        # The head start: the first seconds go out at once so Dispatcharr has a buffer, then
+        # everything plays at normal speed, staying that far ahead. Spread over the first items
+        # when the first is shorter than the head start.
+        head = max(0.0, float(self.plan.get("head_start", 0) or 0))
         order = [dict(s) for s in segs]
         for n in range(loops * len(order)):
             if self.stopping:
@@ -87,16 +91,19 @@ class Runner:
             seg = dict(order[n % len(order)])
             if n >= len(order):
                 seg["offset"] = 0.0                 # only the first item starts part-way
-            code, err, took = self._one(seg, ts, self.encoder)
+            planned = float(seg["length"]) if seg.get("length") else \
+                max(0.0, float(seg.get("duration", 0.0)) - float(seg.get("offset", 0.0)))
+            burst = min(head, planned) if planned > 0 else head
+            code, err, took = self._one(seg, ts, self.encoder, burst)
             if self.stopping or viewer_left(code, err):
                 return 0                            # the viewer left
             if code != 0 and self.encoder == "vaapi" and took < FAST_FAIL:
                 self.encoder = "cpu"                # Intel graphics could not do it; use the processor
-                code, err, took = self._one(seg, ts, "cpu")
+                code, err, took = self._one(seg, ts, "cpu", burst)
                 if self.stopping or viewer_left(code, err):
                     return 0
-            planned = float(seg["length"]) if seg.get("length") else \
-                max(0.0, float(seg.get("duration", 0.0)) - float(seg.get("offset", 0.0)))
+            if code == 0:
+                head = max(0.0, head - burst)
             if code == 0:
                 failures = 0
                 ts += planned

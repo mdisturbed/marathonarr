@@ -108,9 +108,38 @@ def concat_programmes(progs, now: float) -> str:
     return "\n".join(lines) + "\n"
 
 
-def copy_args(script_path: str) -> list:
+_CATCHUP = None
+
+
+def has_catchup(ffmpeg: str = "ffmpeg") -> bool:
+    """Whether this ffmpeg has -readrate_catchup (7.1 and later). Asked once."""
+    global _CATCHUP
+    if _CATCHUP is None:
+        try:
+            out = subprocess.run([ffmpeg, "-hide_banner", "-h", "full"], capture_output=True,
+                                 text=True, timeout=20).stdout
+            _CATCHUP = "-readrate_catchup" in out
+        except (OSError, subprocess.SubprocessError):
+            _CATCHUP = False
+    return _CATCHUP
+
+
+def pace(burst: float = 0.0) -> list:
+    """Read the input at playing speed. With a burst, the first seconds go out as fast as they
+    can first, so Dispatcharr has a buffer at once; after that it plays at normal speed. Newer
+    ffmpeg treats the burst as reading behind and replays it at its catch-up speed, which
+    defaults to playing speed, so the catch-up speed is set high too."""
+    if burst and burst > 0:
+        args = ["-readrate", "1", "-readrate_initial_burst", f"{burst:.1f}"]
+        if has_catchup():
+            args += ["-readrate_catchup", "1000"]
+        return args
+    return ["-re"]
+
+
+def copy_args(script_path: str, burst: float = 0.0) -> list:
     """Join matching files without converting: the YouTube Channels path."""
-    return ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-re", "-f", "concat",
+    return ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", *pace(burst), "-f", "concat",
             "-safe", "0", "-i", script_path, "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy",
             "-f", "mpegts", "pipe:1"]
 
@@ -123,7 +152,7 @@ def _scale_chain(height: int) -> str:
 
 def convert_args(src: str, *, is_url: bool, offset: float, height: int, encoder: str,
                  render_node: str, has_audio: bool, ts_offset: float, user_agent: str,
-                 length: float | None = None) -> list:
+                 length: float | None = None, burst: float = 0.0) -> list:
     """One item, converted to the channel's one format (H.264, AAC stereo 48 kHz, 30 fps,
     fixed picture size) as MPEG-TS on stdout, with timestamps continuing from ts_offset so
     items can follow each other on one connection."""
@@ -140,7 +169,7 @@ def convert_args(src: str, *, is_url: bool, offset: float, height: int, encoder:
                  "-rw_timeout", str(30 * 1000000)]
     if offset > 0.5:
         args += ["-ss", f"{offset:.3f}"]
-    args += ["-re", "-i", src]
+    args += [*pace(burst), "-i", src]
     if not has_audio:
         args += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
     args += ["-map", "0:v:0", "-map", "0:a:0" if has_audio else "1:a:0"]
@@ -163,7 +192,7 @@ def convert_args(src: str, *, is_url: bool, offset: float, height: int, encoder:
 
 def direct_args(src: str, *, is_url: bool, offset: float, plan: dict, encoder: str,
                 render_node: str, ts_offset: float, user_agent: str,
-                length: float | None = None) -> list:
+                length: float | None = None, burst: float = 0.0) -> list:
     """One item played as it is where it can be: its video and audio are copied when they
     are in the channel's codecs, and only a part that differs is converted to match. Picture
     size and frame rate stay as they are. MPEG-TS on stdout, timestamps from ts_offset."""
@@ -179,7 +208,7 @@ def direct_args(src: str, *, is_url: bool, offset: float, plan: dict, encoder: s
                  "-rw_timeout", str(30 * 1000000)]
     if offset > 0.5:
         args += ["-ss", f"{offset:.3f}"]
-    args += ["-re", "-i", src]
+    args += [*pace(burst), "-i", src]
     if audio == "silence":
         args += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
     args += ["-map", "0:v:0", "-map", "1:a:0" if audio == "silence" else "0:a:0"]

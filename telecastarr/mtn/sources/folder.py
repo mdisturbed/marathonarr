@@ -378,9 +378,23 @@ def title_order(entries):
     return sorted(entries, key=k)
 
 
-def order_entries(entries, order: str, seed: str):
+def listed_order(entries, listed):
+    """In the order of an 'in' list: each file or folder where it was written, and inside a
+    folder its episodes in order (movies by title)."""
+    def place(e):
+        for n, d in enumerate(listed):
+            if e.source_file == d or e.source_file.startswith(d + "/"):
+                return n
+        return len(listed)
+    ranked = {id(e): n for n, e in enumerate(episode_order(entries))}
+    return sorted(entries, key=lambda e: (place(e), ranked[id(e)]))
+
+
+def order_entries(entries, order: str, seed: str, listed=()):
     """Play order for a channel. In episode order a channel with several shows lets the shows
     take turns: every show's first episode, then every show's second, and so on."""
+    if order == "listed" and listed:
+        return listed_order(entries, listed)
     if order == "shuffle":
         return shuffle_order(entries, seed)
     if order == "year":

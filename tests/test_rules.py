@@ -130,3 +130,14 @@ def test_offsets_and_plain_dates():
     d = parse_dates("12-01..12-26")
     assert on_air(d, date(2026, 12, 22)) and not on_air(d, date(2026, 12, 27))
     assert next_start(d, date(2026, 12, 27)) == date(2027, 12, 1)
+
+
+def test_order_listed_needs_an_in_list():
+    import pytest
+    from mtn.rules import RuleError, parse_options_and_filters
+    f, o = parse_options_and_filters([" in /a/x.mkv, /a/B", " order listed"], allow_filters=True)
+    assert o.order == "listed" and f.folders == ("/a/x.mkv", "/a/B")
+    with pytest.raises(RuleError, match="'in'"):
+        parse_options_and_filters([" kind movies", " order listed"], allow_filters=True)
+    with pytest.raises(RuleError):
+        parse_options_and_filters([" order listed"], allow_filters=False)

@@ -54,8 +54,10 @@ def test_fields_and_defaults():
     by_id = {f["id"]: f for f in Plugin.fields if f["type"] != "info"}
     assert set(by_id) == {"channels", "order", "group", "start_number", "height", "encoder",
                           "copy_when_matching", "play_strm", "check_minutes", "render_node", "port",
-                          "library_folders", "time_zone", "day_start", "playback", "channel_logos"}
+                          "library_folders", "time_zone", "day_start", "playback", "channel_logos",
+                          "head_start"}
     assert by_id["playback"]["default"] == "direct"
+    assert by_id["head_start"]["default"] == 30
     assert by_id["day_start"]["default"] == "05:00" and by_id["time_zone"]["default"] == ""
     assert (by_id["group"]["default"], by_id["start_number"]["default"], by_id["port"]["default"]) == \
         ("Telecastarr", 3100, 8800)

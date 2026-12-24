@@ -51,7 +51,7 @@ def python_exe() -> str:
 
 
 def runner_plan(items, index: int, offset: float, *, height: int, encoder: str, render_node: str,
-                user_agent: str, loops: int, fmt=None) -> dict:
+                user_agent: str, loops: int, fmt=None, head_start: float = 0.0) -> dict:
     live = [(i, it) for i, it in enumerate(items) if it.duration and it.duration > 0]
     start = next((n for n, (i, _) in enumerate(live) if i == index), 0)
     order = [it for _, it in live[start:] + live[:start]]
@@ -62,11 +62,11 @@ def runner_plan(items, index: int, offset: float, *, height: int, encoder: str, 
         for seg, it in zip(segs, order):
             seg["direct"] = item_plan(it, fmt)
     return {"segments": segs, "loops": loops, "height": height, "encoder": encoder,
-            "render_node": render_node, "user_agent": user_agent}
+            "render_node": render_node, "user_agent": user_agent, "head_start": head_start}
 
 
 def programmes_plan(progs, now: float, *, height: int, encoder: str, render_node: str,
-                    user_agent: str, fmt=None) -> dict:
+                    user_agent: str, fmt=None, head_start: float = 0.0) -> dict:
     """Runner plan for a programme list [(start, end, item)], joined in at now."""
     segs = []
     for n, (start, end, it) in enumerate(progs):
@@ -76,7 +76,7 @@ def programmes_plan(progs, now: float, *, height: int, encoder: str, render_node
         if fmt:
             segs[-1]["direct"] = item_plan(it, fmt)
     return {"segments": segs, "loops": 1, "height": height, "encoder": encoder,
-            "render_node": render_node, "user_agent": user_agent}
+            "render_node": render_node, "user_agent": user_agent, "head_start": head_start}
 
 
 def direct_format(items, settings: dict):
@@ -255,7 +255,8 @@ class PlayoutServer:
                            encoder=settings.get("encoder", "cpu"),
                            render_node=settings.get("render_node", "/dev/dri/renderD128"),
                            user_agent=settings.get("user_agent", "Telecastarr"), loops=loops,
-                           fmt=direct_format(present, settings))
+                           fmt=direct_format(present, settings),
+                           head_start=settings.get("head_start", 0))
         return ["convert", json.dumps(plan), ".plan.json"], None
 
     def _scheduled(self, cs, settings, now, state):
@@ -269,7 +270,8 @@ class PlayoutServer:
                                encoder=settings.get("encoder", "cpu"),
                                render_node=settings.get("render_node", "/dev/dri/renderD128"),
                                user_agent=settings.get("user_agent", "Telecastarr"),
-                               fmt=direct_format(items, settings))
+                               fmt=direct_format(items, settings),
+                               head_start=settings.get("head_start", 0))
         return ["convert", json.dumps(plan), ".plan.json"], None
 
     def _serve(self, handler, chan_key: str) -> None:
@@ -296,7 +298,7 @@ class PlayoutServer:
         try:
             with open(plan, "w", encoding="utf-8") as fh:
                 fh.write(text)
-            argv = copy_args(str(plan)) if mode == "copy" else [python_exe(), str(RUNNER), str(plan)]
+            argv = copy_args(str(plan), settings.get("head_start", 0)) if mode == "copy" else [python_exe(), str(RUNNER), str(plan)]
             handler.wfile.write(STREAM_HEADERS)
             handler.wfile.flush()
             sock = handler.connection
