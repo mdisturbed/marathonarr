@@ -76,6 +76,7 @@ class Options:
     order: str | None = None
     dates: tuple | None = None           # (start spec, end spec) as written
     hidden: bool = False
+    logo: str | None = None              # a web address for the channel's logo
 
 
 @dataclass(frozen=True)
@@ -125,7 +126,7 @@ def _years(word: str, value: str):
 def parse_options_and_filters(parts, allow_filters: bool):
     """parts: the ';'-separated pieces after the target. Returns (Filters, Options)."""
     f: dict = {}
-    order, dates, hidden, given = None, None, False, 0
+    order, dates, hidden, given, logo = None, None, False, 0, None
     for raw in parts:
         part = raw.strip()
         if not part:
@@ -152,6 +153,9 @@ def parse_options_and_filters(parts, allow_filters: bool):
             continue
         if word == "dates":
             dates = parse_dates(value)
+            continue
+        if word == "logo":
+            logo = _logo(value)
             continue
         if not allow_filters:
             raise RuleError(f"'{part}' only works on a smart: channel; folders take order, dates and hidden")
@@ -184,7 +188,14 @@ def parse_options_and_filters(parts, allow_filters: bool):
             raise RuleError(f"'{part}': unknown rule '{word}'")
     if allow_filters and not given:
         raise RuleError("add at least one filter, such as 'kind all' for the whole library")
-    return Filters(**f), Options(order=order, dates=dates, hidden=hidden)
+    return Filters(**f), Options(order=order, dates=dates, hidden=hidden, logo=logo)
+
+
+def _logo(value: str) -> str:
+    v = value.strip()
+    if not re.match(r"^https?://[^\s;]+$", v):
+        raise RuleError(f"logo '{value}': give the picture's web address, starting https://")
+    return v
 
 
 def _clock(text: str) -> int:
@@ -260,10 +271,13 @@ def parse_target(target: str) -> Rule:
     low = text.lower()
     if low.startswith("schedule:"):
         body = text[len("schedule:"):]
-        opts = [p for p in body.split(";") if p.strip().lower() == "hidden"]
-        if opts:
+        parts = body.split(";")
+        if any(p.strip().lower() == "hidden" for p in parts):
             raise RuleError("a schedule channel cannot be hidden")
-        return Rule("schedule", schedule=parse_schedule(body))
+        logos = [p for p in parts if p.strip().lower().startswith("logo ")]
+        logo = _logo(logos[-1].strip()[5:]) if logos else None
+        rest = ";".join(p for p in parts if p not in logos)
+        return Rule("schedule", schedule=parse_schedule(rest), options=Options(logo=logo))
     if low.startswith("smart:"):
         parts = text[len("smart:"):].split(";")
         filters, options = parse_options_and_filters(parts, allow_filters=True)

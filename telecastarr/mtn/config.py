@@ -11,6 +11,7 @@ from .rules import Rule, RuleError, parse_target
 ORDERS = ("episodes", "shuffle")
 HEIGHTS = (720, 1080)
 ENCODERS = ("auto", "vaapi", "cpu")
+PLAYBACKS = ("direct", "convert")
 STATE_SUBDIR = "state"                     # inside Dispatcharr's data_dir for this plugin
 DEFAULT_RENDER_NODE = "/dev/dri/renderD128"
 
@@ -50,6 +51,8 @@ class Config:
     library_folders: tuple = ()
     time_zone: str = ""
     day_start: int = 300                   # minutes after midnight when a broadcast day begins
+    playback: str = "direct"               # "direct": play files as they are; "convert": one format
+    channel_logos: bool = True             # look up show logos on TVmaze
 
 
 def channel_key(name: str) -> str:
@@ -224,5 +227,7 @@ def load_config(settings: dict, data_dir):
         library_folders=_folders(settings.get("library_folders"), errs),
         time_zone=_time_zone(settings.get("time_zone"), errs),
         day_start=_day_start(settings.get("day_start"), errs),
+        playback=_choice(settings, "playback", "direct", PLAYBACKS, errs),
+        channel_logos=_bool(settings.get("channel_logos"), True),
     )
     return cfg, errs

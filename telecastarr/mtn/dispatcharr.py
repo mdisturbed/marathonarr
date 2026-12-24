@@ -37,14 +37,14 @@ class Adapter:
     def real(cls) -> "Adapter":
         from django.db import transaction
         from apps.channels.models import (Channel, ChannelGroup, ChannelProfile,
-                                          ChannelProfileMembership, ChannelStream, Stream)
+                                          ChannelProfileMembership, ChannelStream, Logo, Stream)
         from apps.epg.models import EPGData, EPGSource, ProgramData
         from core.models import StreamProfile
         return cls(SimpleNamespace(Channel=Channel, ChannelGroup=ChannelGroup,
                                    ChannelStream=ChannelStream, Stream=Stream,
                                    EPGSource=EPGSource, EPGData=EPGData, ProgramData=ProgramData,
                                    StreamProfile=StreamProfile, ChannelProfile=ChannelProfile,
-                                   ChannelProfileMembership=ChannelProfileMembership),
+                                   ChannelProfileMembership=ChannelProfileMembership, Logo=Logo),
                    atomic=transaction.atomic)
 
     # -- lookups ---------------------------------------------------------------------------
@@ -125,8 +125,30 @@ class Adapter:
             epg.save(update_fields=["tvg_id", "name"])
             channel.epg_data, channel.tvg_id = epg, str(number)
             channel.save(update_fields=["epg_data", "tvg_id"])
-        return {"channel_id": channel.id, "stream_id": stream.id, "epg_data_id": epg.id,
-                "number": number}
+        out = {k: v for k, v in ids.items() if k == "logo_id"}
+        out.update({"channel_id": channel.id, "stream_id": stream.id, "epg_data_id": epg.id,
+                    "number": number})
+        return out
+
+    def set_logo(self, cs, url: str):
+        """Point the channel at a logo picture by its web address. A logo someone picked by hand
+        in Dispatcharr is left as it is. Returns the logo's id, or None when it was left."""
+        m, ids = self.m, dict(cs.dispatcharr or {})
+        with self._atomic():
+            channel = self._by_id(m.Channel, ids.get("channel_id"))
+            if channel is None:
+                return None
+            current = getattr(channel, "logo_id", None)
+            if current is None and getattr(channel, "logo", None) is not None:
+                current = channel.logo.id
+            if current not in (None, ids.get("logo_id")):
+                return None
+            logo = m.Logo.objects.filter(url=url).first() or \
+                m.Logo.objects.create(name=cs.name or cs.key, url=url)
+            if current != logo.id:
+                channel.logo = logo
+                channel.save(update_fields=["logo"])
+        return logo.id
 
     def write_guide(self, cs, progs, now: float) -> int:
         m = self.m

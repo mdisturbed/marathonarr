@@ -204,7 +204,18 @@ def read_show_nfo(path: Path) -> dict:
     if when:
         out["show_year"] = when[0]
     out.pop("collection", None)
-    return {k: v for k, v in out.items() if v not in ("", None, ())}
+    ids = {}
+    for u in root.findall("uniqueid"):                    # Kodi and Jellyfin
+        kind, val = (u.get("type") or "").lower(), (u.text or "").strip()
+        if kind and val:
+            ids[kind] = val
+    for tag, kind in (("tvdbid", "tvdb"), ("imdb_id", "imdb"), ("imdbid", "imdb"),
+                      ("tvmazeid", "tvmaze")):            # Emby and older files
+        val = (root.findtext(tag) or "").strip()
+        if val and kind not in ids:
+            ids[kind] = val
+    out["ids"] = {k: v for k, v in ids.items() if k in ("tvdb", "imdb", "tvmaze")}
+    return {k: v for k, v in out.items() if v not in ("", None, (), {})}
 
 
 def show_title(folder: Path) -> str:

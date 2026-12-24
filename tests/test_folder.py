@@ -198,3 +198,12 @@ def test_old_multi_episode_nfo_uses_the_first_episode(tmp_path):
                                     "<episode>2</episode></episodedetails>")
     got = read_nfo(nfo)
     assert (got["sub_title"], got["episode"]) == ("One", 1)
+
+
+def test_show_ids_come_from_kodi_and_emby_style_nfo(tmp_path):
+    from mtn.sources.folder import read_show_nfo
+    kodi = touch(tmp_path / "k.nfo", '<tvshow><title>X</title><uniqueid type="tvdb" default="true">1</uniqueid>'
+                                     '<uniqueid type="imdb">tt2</uniqueid><uniqueid type="tmdb">3</uniqueid></tvshow>')
+    emby = touch(tmp_path / "e.nfo", "<tvshow><title>X</title><tvdbid>4</tvdbid><imdb_id>tt5</imdb_id></tvshow>")
+    assert read_show_nfo(kodi)["ids"] == {"tvdb": "1", "imdb": "tt2"}
+    assert read_show_nfo(emby)["ids"] == {"tvdb": "4", "imdb": "tt5"}

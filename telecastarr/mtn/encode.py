@@ -9,8 +9,10 @@ FPS = 30
 GOP = FPS * 2
 WIDTHS = {720: 1280, 1080: 1920}
 VIDEO_KBPS = {720: (3500, 5000), 1080: (6000, 8500)}        # target, peak
-COPY_VIDEO = {"h264"}
+COPY_VIDEO = {"h264", "hevc"}
 COPY_AUDIO = {"aac", "ac3", "eac3", "mp3", "mp2"}
+AUDIO_TARGETS = {"aac", "ac3", "eac3"}       # what a mismatched audio track is converted to
+AUDIO_KBPS = {"aac": 192, "ac3": 448, "eac3": 640}
 
 
 def _quote(path: str) -> str:
@@ -25,6 +27,60 @@ def can_copy(items) -> bool:
     first = live[0].sig
     vcodec, _, _, acodec, _, _ = (first.split("|") + [""] * 6)[:6]
     return vcodec in COPY_VIDEO and acodec in COPY_AUDIO and all(it.sig == first for it in live)
+
+
+def _parts(sig: str):
+    """(video codec, audio codec) from a signature, '' where unknown."""
+    p = (sig.split("|") + [""] * 6)[:6]
+    return p[0], p[3]
+
+
+def channel_format(items):
+    """The (video codec, audio codec) a channel plays in when files play as they are: the
+    most common of each among its items. None when no item has a format players take as is.
+
+    One MPEG-TS stream can change picture size between items, but a player that started on
+    H.264 can't switch to HEVC, or from E-AC-3 to AC-3, on the same stream. So items in the
+    channel's own codecs play untouched, and only the part of an item that differs (its video
+    or its audio track) is converted to match."""
+    vids, auds = {}, {}
+    for it in items:
+        if not (it.duration and it.duration > 0) or not it.sig:
+            continue
+        v, a = _parts(it.sig)
+        if v in COPY_VIDEO:
+            vids[v] = vids.get(v, 0) + it.duration
+        if it.has_audio and a in COPY_AUDIO:
+            auds[a] = auds.get(a, 0) + it.duration
+    if not vids:
+        return None
+    vcodec = max(sorted(vids), key=lambda k: vids[k])
+    acodec = max(sorted(auds), key=lambda k: auds[k]) if auds else "aac"
+    if acodec not in AUDIO_TARGETS:
+        acodec = "aac" if "aac" in auds else acodec
+    return vcodec, acodec
+
+
+def item_plan(it, fmt) -> dict:
+    """How one item plays on a channel whose format is fmt: each part copied or converted."""
+    v, a = _parts(it.sig or "")
+    video = "copy" if v == fmt[0] else "convert"
+    if not it.has_audio:
+        audio = "silence"
+    else:
+        audio = "copy" if a == fmt[1] else "convert"
+    return {"video": video, "audio": audio, "vcodec": fmt[0], "acodec": fmt[1]}
+
+
+def converted_count(items, fmt) -> int:
+    """Items on a direct-play channel that need any converting."""
+    n = 0
+    for it in items:
+        if it.duration and it.duration > 0:
+            p = item_plan(it, fmt)
+            if p["video"] != "copy" or p["audio"] != "copy":
+                n += 1
+    return n
 
 
 def concat_script(items, index: int, offset: float, loops: int = 3) -> str:
@@ -101,6 +157,49 @@ def convert_args(src: str, *, is_url: bool, offset: float, height: int, encoder:
     args += ["-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "160k"]
     if length is not None and length > 0:
         args += ["-t", f"{length:.3f}"]                 # a scheduled item cut at the day's end
+    args += ["-output_ts_offset", f"{ts_offset:.3f}", "-f", "mpegts", "pipe:1"]
+    return args
+
+
+def direct_args(src: str, *, is_url: bool, offset: float, plan: dict, encoder: str,
+                render_node: str, ts_offset: float, user_agent: str,
+                length: float | None = None) -> list:
+    """One item played as it is where it can be: its video and audio are copied when they
+    are in the channel's codecs, and only a part that differs is converted to match. Picture
+    size and frame rate stay as they are. MPEG-TS on stdout, timestamps from ts_offset."""
+    vcopy, audio = plan.get("video") == "copy", plan.get("audio", "copy")
+    vcodec, acodec = plan.get("vcodec", "h264"), plan.get("acodec", "aac")
+    args = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin"]
+    if not vcopy and encoder == "vaapi":
+        args += ["-init_hw_device", f"vaapi=va:{render_node}", "-filter_hw_device", "va",
+                 "-hwaccel", "vaapi", "-hwaccel_device", "va"]
+    if is_url:
+        args += ["-user_agent", user_agent, "-reconnect", "1", "-reconnect_streamed", "1",
+                 "-reconnect_on_network_error", "1", "-reconnect_delay_max", "10",
+                 "-rw_timeout", str(30 * 1000000)]
+    if offset > 0.5:
+        args += ["-ss", f"{offset:.3f}"]
+    args += ["-re", "-i", src]
+    if audio == "silence":
+        args += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
+    args += ["-map", "0:v:0", "-map", "1:a:0" if audio == "silence" else "0:a:0"]
+    if audio == "silence":
+        args += ["-shortest"]
+    if vcopy:
+        args += ["-c:v", "copy"]
+    elif encoder == "vaapi":
+        args += ["-vf", "format=nv12,hwupload", "-c:v", f"{vcodec}_vaapi", "-rc_mode", "VBR",
+                 "-b:v", "8000k", "-maxrate", "12000k", "-g", str(GOP)]
+    else:
+        lib = "libx265" if vcodec == "hevc" else "libx264"
+        args += ["-vf", "format=yuv420p", "-c:v", lib, "-preset", "veryfast", "-crf", "21",
+                 "-maxrate", "12000k", "-bufsize", "24000k", "-g", str(GOP)]
+    if audio == "copy":
+        args += ["-c:a", "copy"]
+    else:
+        args += ["-c:a", acodec, "-ar", "48000", "-b:a", f"{AUDIO_KBPS.get(acodec, 192)}k"]
+    if length is not None and length > 0:
+        args += ["-t", f"{length:.3f}"]
     args += ["-output_ts_offset", f"{ts_offset:.3f}", "-f", "mpegts", "pipe:1"]
     return args
 

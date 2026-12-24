@@ -105,7 +105,8 @@ def test_can_copy_only_when_every_local_file_matches_and_is_playable():
     assert can_copy([item(1), item(2)])
     assert not can_copy([item(1), item(2, sig="h264|1280x720|yuv420p|aac|48000|2")])
     assert not can_copy([item(1), item(2, kind="url")])
-    assert not can_copy([item(1, sig="hevc|1920x1080|yuv420p10le|aac|48000|2")])
+    assert can_copy([item(1, sig="hevc|1920x1080|yuv420p10le|aac|48000|2")])     # HEVC joins too
+    assert not can_copy([item(1, sig="mpeg4|1920x1080|yuv420p|aac|48000|2")])
     assert not can_copy([item(1, sig="h264|1920x1080|yuv420p|dts|48000|6")])
     assert not can_copy([])
 
@@ -150,3 +151,51 @@ def test_detect_encoder_choices(tmp_path):
     def boom(args, **kw):
         raise subprocess.TimeoutExpired(args, 30)
     assert detect_encoder("auto", str(node), run=boom)[0] == "cpu"
+
+
+# -- direct play ------------------------------------------------------------------------------
+
+from mtn.encode import channel_format, converted_count, direct_args, item_plan   # noqa: E402
+
+
+def tulsa_king():
+    """The format mix of the real Tulsa King folder (39 episodes, Dec 2026)."""
+    mix = [(12, "h264|1920x1080|yuv420p|eac3|48000|6"), (10, "h264|1920x1080|yuv420p|ac3|48000|6"),
+           (8, "hevc|1920x804|yuv420p|eac3|48000|6"), (8, "h264|1920x816|yuv420p|eac3|48000|6"),
+           (1, "hevc|1920x956|yuv420p|eac3|48000|6")]
+    out = []
+    for count, sig in mix:
+        out += [item(len(out) + 1, sig=sig) for _ in range(count)]
+    return out
+
+
+def test_channel_format_takes_the_most_common_codecs():
+    items = tulsa_king()
+    fmt = channel_format(items)
+    assert fmt == ("h264", "eac3")
+    plans = [item_plan(it, fmt) for it in items]
+    whole = sum(1 for p in plans if p["video"] == "copy" and p["audio"] == "copy")
+    audio_only = sum(1 for p in plans if p["video"] == "copy" and p["audio"] == "convert")
+    video_only = sum(1 for p in plans if p["video"] == "convert" and p["audio"] == "copy")
+    assert (whole, audio_only, video_only) == (20, 10, 9)      # sizes differ, but that's fine
+    assert converted_count(items, fmt) == 19
+    assert channel_format([item(1, sig="mpeg4|640x480|yuv420p|mp3|44100|2")]) is None
+    assert channel_format([item(1, sig="h264|640x480|yuv420p|opus|48000|2")]) == ("h264", "aac")
+
+
+def test_direct_args_copy_what_matches_and_convert_the_rest():
+    base = dict(is_url=False, offset=0.0, render_node="/dev/dri/renderD128", ts_offset=12.0,
+                user_agent="UA")
+    whole = direct_args("/m/a.mkv", plan={"video": "copy", "audio": "copy", "vcodec": "h264",
+                                         "acodec": "eac3"}, encoder="vaapi", **base)
+    assert whole[whole.index("-c:v") + 1] == "copy" and whole[whole.index("-c:a") + 1] == "copy"
+    assert "-hwaccel" not in whole and "-vf" not in whole and "-output_ts_offset" in whole
+    audio = direct_args("/m/b.mkv", plan={"video": "copy", "audio": "convert", "vcodec": "h264",
+                                         "acodec": "eac3"}, encoder="vaapi", **base)
+    assert audio[audio.index("-c:v") + 1] == "copy" and audio[audio.index("-c:a") + 1] == "eac3"
+    video = direct_args("/m/c.mkv", plan={"video": "convert", "audio": "copy", "vcodec": "h264",
+                                         "acodec": "eac3"}, encoder="vaapi", **base)
+    assert video[video.index("-c:v") + 1] == "h264_vaapi" and "scale" not in " ".join(video)
+    cpu = direct_args("/m/c.mkv", plan={"video": "convert", "audio": "silence", "vcodec": "h264",
+                                       "acodec": "eac3"}, encoder="cpu", **base)
+    assert cpu[cpu.index("-c:v") + 1] == "libx264" and "anullsrc=r=48000:cl=stereo" in cpu

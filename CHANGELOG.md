@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0 (unreleased)
+
+- Direct play is the new default: files play as they are, at their own size. Only a video or audio track in another codec than the channel's most common one is converted to match. The old behaviour is the Playback setting's "Convert everything to one format".
+- HEVC files that all match are joined as they are, like H.264.
+- Show logos: a channel that plays one TV show gets its logo from TVmaze (no account), found by the TVDB or IMDb id in `tvshow.nfo` or by title. `logo https://...` on a channel's line sets one by hand. A logo picked in Dispatcharr is kept.
+
 ## 0.2.0 (unreleased)
 
 More channel types.
