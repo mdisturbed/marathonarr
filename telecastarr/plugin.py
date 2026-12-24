@@ -65,9 +65,17 @@ class Plugin:
                        "the guide stays stable.")},
         {"id": "group", "label": "Channel group", "type": "string", "default": "Telecastarr"},
         {"id": "start_number", "label": "Starting channel number", "type": "number", "default": 3100},
+        {"id": "playback", "label": "Playback", "type": "select", "default": "direct",
+         "options": [{"value": "direct", "label": "Play files as they are"},
+                     {"value": "convert", "label": "Convert everything to one format"}],
+         "help_text": ("Play files as they are keeps each file's own picture, sound and size. A "
+                       "channel streams in one video and one audio codec (its most common ones), "
+                       "so only a file in another codec, such as one HEVC season on an H.264 "
+                       "channel, has that part converted to match. Convert everything makes "
+                       "every item the same size and format.")},
         {"id": "height", "label": "Picture size", "type": "select", "default": "1080",
          "options": [{"value": "720", "label": "720p"}, {"value": "1080", "label": "1080p"}],
-         "help_text": "Every item on a channel is converted to this size so they join cleanly."},
+         "help_text": "With Convert everything, every item is converted to this size."},
         {"id": "encoder", "label": "Video conversion", "type": "select", "default": "auto",
          "options": [{"value": "auto", "label": "Automatic (Intel graphics if available)"},
                      {"value": "vaapi", "label": "Intel graphics (VAAPI)"},
@@ -90,6 +98,11 @@ class Plugin:
         {"id": "day_start", "label": "Broadcast day starts at", "type": "string", "default": "05:00",
          "help_text": ("Schedules plan one day at a time from this hour, so a late movie that runs "
                        "past midnight finishes before the next day's blocks begin.")},
+        {"id": "channel_logos", "label": "Look up show logos", "type": "boolean", "default": True,
+         "help_text": ("A channel that plays one TV show gets the show's logo from TVmaze "
+                       "(tvmaze.com, no account needed), using the show's ids from tvshow.nfo "
+                       "when it has them. Add logo https://... to a channel's line to choose its "
+                       "logo yourself. A logo you pick in Dispatcharr is never replaced.")},
         {"id": "check_minutes", "label": "Rescan folders every (minutes)", "type": "number",
          "default": 360},
         {"id": "render_node", "label": "Intel graphics device", "type": "string",

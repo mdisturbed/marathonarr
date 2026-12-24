@@ -58,6 +58,11 @@ def test_mixed_files_or_copy_off_go_through_the_runner(tmp_path):
     assert mode == "convert" and plan["height"] == 720 and plan["encoder"] == "cpu"
     assert [(s["src"], s["offset"], s["is_url"]) for s in plan["segments"]] == \
         [(str(b), 5.0, False), ("https://archive.org/u.mp4", 0.0, True), (str(a), 0.0, False)]
+    # direct play (the default): the H.264 items are copied, the HEVC one has its video converted
+    assert [s["direct"]["video"] for s in plan["segments"]] == ["convert", "copy", "copy"]
+    (mode, text, _), _ = srv(tmp_path, st).command_for(st.channel("tulsa-king"),
+                                                       dict(SETTINGS, playback="convert"), 15.0)
+    assert mode == "convert" and not any("direct" in s for s in json.loads(text)["segments"])
     st2 = state_with([Item("a", "A", "", 10, str(a), sig=SIG)])
     (mode, _, _), _ = srv(tmp_path, st2).command_for(st2.channel("tulsa-king"),
                                                      dict(SETTINGS, copy_when_matching=False), 1.0)

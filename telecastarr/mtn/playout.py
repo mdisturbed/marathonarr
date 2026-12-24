@@ -6,8 +6,10 @@ socket is handed to a child process, so no video passes through Python:
 
 - When every file on a channel shares one playable format, one ffmpeg joins them as they are
   (the YouTube Channels path).
-- Otherwise the runner process plays each item in turn, converting it to the channel's format
-  on Intel graphics or the processor.
+- Otherwise the runner process plays each item in turn. With direct play (the default) each
+  item plays as it is and only a video or audio track in another codec than the channel's is
+  converted to match; with "convert" every item is converted to one format, on Intel graphics
+  or the processor.
 """
 from __future__ import annotations
 
@@ -23,7 +25,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
-from .encode import can_copy, concat_programmes, concat_script, copy_args
+from .encode import can_copy, channel_format, concat_programmes, concat_script, copy_args, item_plan
 from .schedule import now_playing, scheduled_programmes
 from .state import schedule_from_dict
 
@@ -49,27 +51,39 @@ def python_exe() -> str:
 
 
 def runner_plan(items, index: int, offset: float, *, height: int, encoder: str, render_node: str,
-                user_agent: str, loops: int) -> dict:
+                user_agent: str, loops: int, fmt=None) -> dict:
     live = [(i, it) for i, it in enumerate(items) if it.duration and it.duration > 0]
     start = next((n for n, (i, _) in enumerate(live) if i == index), 0)
     order = [it for _, it in live[start:] + live[:start]]
     segs = [{"src": it.path, "is_url": it.kind == "url", "duration": it.duration,
              "has_audio": it.has_audio, "offset": offset if n == 0 else 0.0}
             for n, it in enumerate(order)]
+    if fmt:
+        for seg, it in zip(segs, order):
+            seg["direct"] = item_plan(it, fmt)
     return {"segments": segs, "loops": loops, "height": height, "encoder": encoder,
             "render_node": render_node, "user_agent": user_agent}
 
 
 def programmes_plan(progs, now: float, *, height: int, encoder: str, render_node: str,
-                    user_agent: str) -> dict:
+                    user_agent: str, fmt=None) -> dict:
     """Runner plan for a programme list [(start, end, item)], joined in at now."""
     segs = []
     for n, (start, end, it) in enumerate(progs):
         offset = max(0.0, now - start) if n == 0 else 0.0
         segs.append({"src": it.path, "is_url": it.kind == "url", "duration": it.duration,
                      "has_audio": it.has_audio, "offset": offset, "length": max(0.1, end - start - offset)})
+        if fmt:
+            segs[-1]["direct"] = item_plan(it, fmt)
     return {"segments": segs, "loops": 1, "height": height, "encoder": encoder,
             "render_node": render_node, "user_agent": user_agent}
+
+
+def direct_format(items, settings: dict):
+    """The channel's format for direct play, or None to convert every item."""
+    if settings.get("playback", "direct") != "direct":
+        return None
+    return channel_format(items)
 
 
 def upcoming(state, cs, settings: dict, now: float, hours: float = 24.0):
@@ -240,7 +254,8 @@ class PlayoutServer:
         plan = runner_plan(present, idx, cur[1], height=settings["height"],
                            encoder=settings.get("encoder", "cpu"),
                            render_node=settings.get("render_node", "/dev/dri/renderD128"),
-                           user_agent=settings.get("user_agent", "Telecastarr"), loops=loops)
+                           user_agent=settings.get("user_agent", "Telecastarr"), loops=loops,
+                           fmt=direct_format(present, settings))
         return ["convert", json.dumps(plan), ".plan.json"], None
 
     def _scheduled(self, cs, settings, now, state):
@@ -253,7 +268,8 @@ class PlayoutServer:
         plan = programmes_plan(progs, now, height=settings["height"],
                                encoder=settings.get("encoder", "cpu"),
                                render_node=settings.get("render_node", "/dev/dri/renderD128"),
-                               user_agent=settings.get("user_agent", "Telecastarr"))
+                               user_agent=settings.get("user_agent", "Telecastarr"),
+                               fmt=direct_format(items, settings))
         return ["convert", json.dumps(plan), ".plan.json"], None
 
     def _serve(self, handler, chan_key: str) -> None:

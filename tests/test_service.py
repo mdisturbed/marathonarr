@@ -163,7 +163,7 @@ def test_status_and_remove(tmp_path):
     assert "Tulsa King, channel 3100: 3 item(s), 1.5 h loop" in text
     assert "on now: Tulsa King" in text and "Converting with: processor" in text
     assert "3 item(s), 1.5 h loop, joined as is" in text          # every episode matches
-    assert "Archive, channel 3101: 1 item(s), 0.5 h loop, converted while playing" in text
+    assert "Archive, channel 3101: 1 item(s), 0.5 h loop, played as is;" in text
     msg = remove_all(cfg, store, ad)
     assert "Removed 2 channel(s)" in msg and "media folders were not touched" in msg
     assert ad.m.Channel.objects.all().count() == 0 and not (cfg.state_dir / "state.json").exists()
@@ -202,3 +202,90 @@ def test_playout_settings_follow_the_check_but_processor_only_wins_at_once(tmp_p
     assert playout_settings(auto, st)["encoder"] == "vaapi" and playout_settings(auto, st)["height"] == 720
     assert playout_settings(cpu, st)["encoder"] == "cpu"
     assert playout_settings(auto, State(tmp_path / "n.json"))["encoder"] == "cpu"
+
+
+def tvmaze(images=None, known=True):
+    """A stand-in for TVmaze's API."""
+    calls = []
+    imgs = images if images is not None else [
+        {"type": "poster", "main": True,
+         "resolutions": {"original": {"url": "https://static.tvmaze.com/p.jpg"}}},
+        {"type": "typography", "main": False,
+         "resolutions": {"original": {"url": "https://static.tvmaze.com/logo.png"}}}]
+
+    def fetch(url):
+        calls.append(url)
+        if "/images" in url:
+            return imgs
+        if not known:
+            return None
+        return {"id": 63194, "name": "Tulsa King", "image": {"original": "https://static.tvmaze.com/p.jpg"}}
+    fetch.calls = calls
+    return fetch
+
+
+def test_show_channels_get_their_logo_from_tvmaze(tmp_path):
+    cfg, errs, store, ad = setup(tmp_path)
+    touch(tmp_path / "media" / "TV" / "Tulsa King (2022)" / "tvshow.nfo",
+          '<tvshow><title>Tulsa King</title><uniqueid type="tvdb">407804</uniqueid></tvshow>')
+    apply_channels(cfg, errs, store, ad)
+    fetch = tvmaze()
+    refresh_once(cfg, store, ad, clock=lambda: 1000.0, run=fake_run(), logo_fetch=fetch)
+    assert fetch.calls[0].endswith("/lookup/shows?thetvdb=407804")   # the nfo's id, not a search
+    ch = ad.m.Channel.objects.filter(channel_number=3100).first()
+    assert ch.logo.url == "https://static.tvmaze.com/logo.png"            # title art beats the poster
+    assert ad.m.Channel.objects.filter(channel_number=3101).first().__dict__.get("logo") is None
+    assert "logo from TVmaze (Tulsa King)" in status_text(cfg, store, clock=lambda: 1000.0)
+    # a second scan asks nothing again
+    refresh_once(cfg, store, ad, clock=lambda: 2000.0, run=fake_run(), logo_fetch=fetch)
+    assert len(fetch.calls) == 2
+    # a logo picked by hand in Dispatcharr stays
+    mine = ad.m.Logo.objects.create(name="mine", url="https://example.org/mine.png")
+    ch.logo = mine
+    store_cs = store.read().channel("tulsa-king")
+    assert ad.set_logo(store_cs, "https://static.tvmaze.com/logo.png") is None
+    assert ch.logo is mine
+
+
+def test_a_logo_on_the_line_wins_and_unknown_shows_are_said(tmp_path):
+    show = library(tmp_path)
+    cfg, errs = load_config({"channels": f"Tulsa King = {show}; logo https://example.org/tk.png"},
+                            tmp_path / "data")
+    store, ad = Store(cfg.state_dir), Adapter(fake_models())
+    apply_channels(cfg, errs, store, ad)
+    fetch = tvmaze(known=False)
+    refresh_once(cfg, store, ad, clock=lambda: 1000.0, run=fake_run(), logo_fetch=fetch)
+    assert fetch.calls == [] and ad.m.Channel.objects.all().first().logo.url == "https://example.org/tk.png"
+    cfg2, _ = load_config({"channels": f"Tulsa King = {show}"}, tmp_path / "data")
+    refresh_once(cfg2, store, ad, clock=lambda: 2000.0, run=fake_run(), logo_fetch=fetch)
+    assert "no logo: TVmaze doesn't know a show called 'Tulsa King'" in status_text(cfg2, store, clock=lambda: 2000.0)
+
+
+def test_logo_pick_order_matches_what_tvmaze_has_for_tulsa_king():
+    from mtn.logos import pick_image
+    # TVmaze lists posters, backgrounds and one banner for Tulsa King (checked Dec 24, 2026)
+    imgs = [{"type": "poster", "main": True, "resolutions": {
+                "original": {"url": "https://static.tvmaze.com/uploads/images/original_untouched/646/1615902.jpg"},
+                "medium": {"url": "https://static.tvmaze.com/uploads/images/medium_portrait/646/1615902.jpg"}}},
+            {"type": "background", "main": False, "resolutions": {
+                "original": {"url": "https://static.tvmaze.com/uploads/images/original_untouched/442/1105152.jpg"}}},
+            {"type": "banner", "main": False, "resolutions": {
+                "original": {"url": "https://static.tvmaze.com/uploads/images/original_untouched/595/1489668.jpg"}}}]
+    assert pick_image(imgs, {}) == "https://static.tvmaze.com/uploads/images/original_untouched/595/1489668.jpg"
+    assert pick_image(imgs[:2], {}).endswith("medium_portrait/646/1615902.jpg")
+    assert pick_image([{"type": "poster", "main": True, "resolutions": {
+        "original": {"url": "https://evil.example/x.jpg"}}}], {}) is None      # TVmaze's own host only
+
+
+def test_an_unreachable_tvmaze_is_tried_again_next_scan(tmp_path):
+    cfg, errs, store, ad = setup(tmp_path)
+    apply_channels(cfg, errs, store, ad)
+
+    def down(url):
+        raise OSError("network is unreachable")
+    refresh_once(cfg, store, ad, clock=lambda: 1000.0, run=fake_run(), logo_fetch=down)
+    assert "no logo: TVmaze could not be reached (network is unreachable)" in \
+        status_text(cfg, store, clock=lambda: 1000.0)
+    fetch = tvmaze()
+    refresh_once(cfg, store, ad, clock=lambda: 2000.0, run=fake_run(), logo_fetch=fetch)
+    assert ad.m.Channel.objects.filter(channel_number=3100).first().logo.url.endswith("logo.png")

@@ -132,3 +132,43 @@ def test_ffmpeg_killed_by_sigpipe_means_the_viewer_left():
     p = fake_popen([(-signal.SIGPIPE, b"")])
     assert Runner(plan(3, loops=5), run_popen=p, clock=iter(range(0, 100)).__next__).run() == 0
     assert len(p.calls) == 1
+
+
+@pytest.mark.skipif(not HAVE_FFMPEG, reason="needs ffmpeg")
+def test_real_direct_play_keeps_files_as_they_are(tmp_path):
+    """H.264 episodes of different sizes are copied, an AC-3 one has only its audio converted
+    and an HEVC one only its video, so the stream stays one video and one audio codec."""
+    from mtn.encode import item_plan
+    from mtn.schedule import Item
+    clips = [("a.mkv", "640x360", "libx264", "eac3"), ("b.mkv", "640x272", "libx264", "eac3"),
+             ("c.mkv", "640x360", "libx264", "ac3"), ("d.mkv", "640x268", "libx265", "eac3")]
+    segs = []
+    for name, size, vc, ac in clips:
+        path = make_clip(tmp_path / name, seconds=2.0, size=size, vcodec=vc, acodec=ac, rate=24)
+        v = "hevc" if vc == "libx265" else "h264"
+        it = Item(name, name, "", 2.0, str(path), sig=f"{v}|{size}|yuv420p|{ac}|48000|1")
+        segs.append({"src": str(path), "duration": 2.0, "offset": 0.0, "has_audio": True,
+                     "direct": item_plan(it, ("h264", "eac3"))})
+    assert [(s["direct"]["video"], s["direct"]["audio"]) for s in segs] == \
+        [("copy", "copy"), ("copy", "copy"), ("copy", "convert"), ("convert", "copy")]
+    pf = tmp_path / "plan.json"
+    pf.write_text(json.dumps({"segments": segs, "loops": 1, "height": 1080, "encoder": "cpu",
+                              "user_agent": "test"}))
+    out = tmp_path / "out.ts"
+    with open(out, "wb") as fh:
+        res = subprocess.run([sys.executable, str(RUNNER), str(pf)], stdout=fh, stderr=subprocess.PIPE,
+                             timeout=120)
+    assert res.returncode == 0, res.stderr.decode()
+    info = probe_streams(out)
+    v = [s for s in info["streams"] if s["codec_type"] == "video"]
+    au = [s for s in info["streams"] if s["codec_type"] == "audio"]
+    assert len(v) == 1 and v[0]["codec_name"] == "h264" and v[0]["width"] == 640
+    assert len(au) == 1 and au[0]["codec_name"] == "eac3"
+    assert 7.5 <= float(info["format"]["duration"]) <= 8.6
+    dec = subprocess.run(["ffmpeg", "-hide_banner", "-v", "error", "-i", str(out), "-f", "null", "-"],
+                         capture_output=True, text=True, timeout=60)
+    assert "Error submitting packet" not in dec.stderr and "decode" not in dec.stderr.lower()
+    frames = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0",
+                             "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", str(out)],
+                            capture_output=True, text=True, timeout=60).stdout.strip()
+    assert int(frames.split()[0]) >= 4 * 48 - 4                          # every frame of all four clips

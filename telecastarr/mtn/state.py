@@ -34,6 +34,7 @@ class ChannelState:
     schedule: dict = field(default_factory=dict)   # scheduled channels: blocks and default pool
     hidden: bool = False                 # a pool only: no Dispatcharr channel
     off_until: str | None = None         # a dated channel off the air: the day it returns
+    logo: dict = field(default_factory=dict)       # {"url", "note", "for", "checked"}
 
     def total_seconds(self) -> float:
         return sum(i.duration for i in self.items if i.duration and i.duration > 0)
@@ -74,7 +75,7 @@ class State:
                     last_error=c.get("last_error"), skipped=int(c.get("skipped", 0)),
                     dispatcharr=dict(c.get("dispatcharr", {})),
                     schedule=dict(c.get("schedule") or {}), hidden=bool(c.get("hidden", False)),
-                    off_until=c.get("off_until"))
+                    off_until=c.get("off_until"), logo=dict(c.get("logo") or {}))
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
             raise StateError(f"state file {self.state_path} is damaged: {exc}") from exc
         self._channels = channels

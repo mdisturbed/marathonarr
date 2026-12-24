@@ -14,8 +14,9 @@ Requires Dispatcharr 0.34.0 or later. Built against 0.35.0. Uses plugin manifest
 - Everyone who tunes in sees the same point in the loop.
 - Run times are measured once with ffprobe and remembered.
 - New files are picked up by a rescan every few hours; what is on air keeps playing at the same point.
-- Mixed files are converted while they play to one format per channel (H.264, AAC stereo, 30 fps, 720p or 1080p), so items of any size or codec follow each other cleanly. Conversion uses Intel graphics (VAAPI) when the container can see it, and the processor otherwise.
-- When every file on a channel is already H.264 with the same size and audio, the files are joined as they are, which costs almost nothing.
+- Files play as they are (see [Playback](#playback)). Only a video or audio track in another codec than the rest of the channel is converted to match. Conversion uses Intel graphics (VAAPI) when the container can see it, and the processor otherwise.
+- When every file on a channel has exactly the same format, one ffmpeg joins them, which costs almost nothing.
+- A channel that plays one TV show gets the show's logo from [TVmaze](https://www.tvmaze.com/), or the logo you give it.
 
 ## What it never touches
 
@@ -33,10 +34,12 @@ Everything it writes stays in Dispatcharr's own data folder for the plugin (`/da
 | Play order | Episodes in order | Or Shuffled (fixed order). For channels that don't set their own `order` |
 | Channel group | Telecastarr | Created if missing |
 | Starting channel number | 3100 | YouTube Channels starts at 3000 |
-| Picture size | 1080p | 720p or 1080p; what every item is converted to |
+| Playback | Play files as they are | Or Convert everything to one format. See [Playback](#playback) |
+| Picture size | 1080p | 720p or 1080p; used by Convert everything |
 | Video conversion | Automatic | Automatic (Intel graphics if it works, else processor), Intel graphics, or Processor only |
 | Join matching files without converting | on | Turn off if such a channel stutters between items |
-| Play .strm files | on | The only reason the plugin goes online; off plays local files only |
+| Play .strm files | on | Off plays local files only |
+| Look up show logos | on | Show logos from TVmaze for channels that play one TV show |
 | Rescan folders every (minutes) | 360 | |
 | Intel graphics device | /dev/dri/renderD128 | |
 | Local port | 8800 | Inside the container only. YouTube Channels uses 8799 |
@@ -96,6 +99,7 @@ Episodes take their genre, rating, tags and actors from the show's `tvshow.nfo`,
 | `order` | `order shuffle` | `episodes`, `shuffle`, `year` (oldest first) or `title` (A to Z). Overrides **Play order** |
 | `dates` | `dates thanksgiving..newyear` | On the air only between these days each year (see below). Off the air, the channel is removed from Dispatcharr and keeps its number for next time; a rescan puts it back on when its window opens |
 | `hidden` | `hidden` | A pool for schedules: scanned and measured, but no channel of its own. Also `pool` |
+| `logo` | `logo https://example.org/tk.png` | The channel's logo, by its web address. Works on schedule lines too |
 
 Days for `dates` are `MM-DD` (`12-01..12-26`) or a holiday name: `newyear`, `valentines`, `stpatricks`, `easter`, `mothersday`, `memorialday`, `fathersday`, `july4`, `laborday`, `halloween`, `thanksgiving`, `christmaseve`, `christmas`, `newyearseve`. Add or take days with `+N` or `-N`, as in `halloween-13..halloween`. A window that ends before it starts runs over New Year. Holidays follow US dates. A channel with dates comes on or goes off the air at the first rescan on its first or last day, so keep **Rescan folders every** at 360 minutes or less.
 
@@ -108,6 +112,22 @@ Days for `dates` are `MM-DD` (`12-01..12-26`) or a holiday name: `newyear`, `val
 - Where blocks overlap, the one listed first wins.
 - Each block plays whole items from its channel, picking up that channel's own loop where it is. An item that runs past the block's end finishes, and the next block starts after it. Only the last item before the broadcast day ends (05:00 by default) is cut short, so each day starts on time.
 - Times use **Time zone for schedules**, or the container's `TZ`.
+
+## Playback
+
+**Play files as they are** (the default) keeps each file's own picture size, frame rate, video and sound. A channel is one continuous stream, and players handle a change of picture size between episodes but not a change of codec. So a channel streams in its most common video codec (H.264 or HEVC) and its most common audio codec, and:
+
+- a file in those codecs plays untouched, whatever its size;
+- a file whose audio is in another codec (AC-3 on an E-AC-3 channel, say) keeps its video and has only its audio converted, which costs almost nothing;
+- a file whose video is in another codec (an HEVC season on an H.264 channel) has only its video converted to the channel's codec, at its own size, on Intel graphics where it can.
+
+Status says how many items on a channel have a part converted. **Convert everything to one format** makes every item H.264, AAC stereo, 30 fps and the chosen picture size.
+
+## Logos
+
+With **Look up show logos** on, a channel that plays one TV show gets the show's title art from TVmaze: its title-art image if it has one, else its banner, else its main poster. The show is found by the ids in `tvshow.nfo` (TVDB or IMDb, as Kodi, Emby and Jellyfin write them), or by its title. TVmaze needs no account; its data is licensed CC BY-SA, and the logos come from [TVmaze](https://www.tvmaze.com/). A show TVmaze doesn't know is asked about again after a week, and Status says why a channel has no logo.
+
+Add `logo https://...` to a channel's line to choose its logo yourself. A logo you pick in Dispatcharr's own channel editor is never replaced. Artwork files in a show's folder can't be used: Dispatcharr only shows local logos from its own `/data/logos` folder, which plugins may not write to.
 
 ## Actions
 
@@ -136,9 +156,10 @@ Days for `dates` are `MM-DD` (`12-01..12-26`) or a holiday name: `newyear`, `val
 
 ## Good to know
 
-- Each watched channel that needs converting is one ffmpeg conversion. Intel graphics keeps that light; the processor can manage a few 1080p channels at once on a modern machine.
+- Each watched channel is one ffmpeg at a time; one whose current item needs converting is one conversion. Intel graphics keeps that light; the processor can manage a few 1080p channels at once on a modern machine.
 - A viewer who is already watching keeps the playlist from when they tuned in; new files appear for them after they re-tune.
 - `.strm` files may only hold `http` or `https` addresses; anything else is skipped. ffmpeg and ffprobe open those addresses with the user agent `Telecastarr/<version>`.
+- The plugin goes online for two things only: `.strm` addresses and TVmaze logo lookups. Turn off both settings to keep it offline.
 - Exclude the plugin's group from other plugins that probe or rename channels.
 - Smart channels are only as good as the `.nfo` files. A library without them still works with `kind`, `decade` (from the year in the file name), `match` and `in`.
 - Not in this version: titles from a media server's API, filler between items, posters in the guide, and the public domain sources (Internet Archive, NASA, Open Images, Library of Congress), which are planned for a later version.

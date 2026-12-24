@@ -18,8 +18,9 @@ from pathlib import Path
 from . import VERSION
 from .config import Config, load_config
 from .dispatcharr import AdapterError
-from .encode import can_copy, detect_encoder
+from .encode import can_copy, channel_format, converted_count, detect_encoder
 from .guide import write_guide_file
+from . import logos as logo_source
 from .playout import PlayoutServer, upcoming
 from .probe import ProbeCache, ProbeError
 from .rules import matches, next_start, on_air, window_for
@@ -326,7 +327,7 @@ def build_items(entries, probes: ProbeCache, order: str, seed: str, log):
 
 
 def refresh_once(cfg: Config, store: Store, adapter, clock=time.time, log=None, progress=None,
-                 run=None) -> RefreshReport:
+                 run=None, logo_fetch=None) -> RefreshReport:
     """Rescan folders, measure new files, check the encoder, rewrite guides."""
     log = log or (lambda msg: None)
     rep = RefreshReport()
@@ -342,7 +343,7 @@ def refresh_once(cfg: Config, store: Store, adapter, clock=time.time, log=None, 
             rep.busy = True
             return rep
         try:
-            return _refresh_locked(cfg, store, adapter, clock, log, progress, rep, run)
+            return _refresh_locked(cfg, store, adapter, clock, log, progress, rep, run, logo_fetch)
         finally:
             fcntl.flock(lock, fcntl.LOCK_UN)
 
@@ -368,7 +369,71 @@ def _seasons(cfg: Config, store: Store, adapter, today, rep, log):
         rep.per_channel[s.name] = line or prob
 
 
-def _refresh_locked(cfg, store, adapter, clock, log, progress, rep, run):
+def show_of(spec, entries):
+    """(title, ids) of the TV show a folder channel plays, or None when it isn't one show."""
+    if spec.source != "folder":
+        return None
+    eps = [e for e in entries if e.media == "episode"]
+    if not eps or len(eps) * 2 < len(entries):
+        return None
+    counts: dict = {}
+    for e in eps:
+        counts[e.title] = counts.get(e.title, 0) + 1
+    title = max(sorted(counts), key=lambda t: counts[t])
+    if counts[title] * 2 < len(eps):
+        return None                                    # several shows: no single logo
+    info = folder_source.read_show_nfo(Path(spec.target) / "tvshow.nfo")
+    return title, dict(info.get("ids") or {})
+
+
+def _logos(cfg, store, adapter, found: dict, now: float, log, rep, fetch=None):
+    """Give each channel its logo: the one on its line, else its show's from TVmaze."""
+    day = 86400
+    for spec in cfg.channels:
+        if spec.hidden:
+            continue
+        st = store.read()
+        if not st.has(spec.key):
+            continue
+        cs = st.channel(spec.key)
+        want = spec.rule.options.logo if spec.rule and spec.rule.options.logo else None
+        note, title = "from the channel's line", None
+        if not want and cfg.channel_logos and spec.key in found:
+            show = show_of(spec, found[spec.key])
+            if show:
+                title, ids = show
+                old = cs.logo or {}
+                fresh = old.get("for") == title and (
+                    old.get("url") or now - (old.get("checked") or 0) < logo_source.RETRY_DAYS * day)
+                if fresh:
+                    want, note = old.get("url"), old.get("note", "")
+                else:
+                    try:
+                        want, note = logo_source.lookup(fetch or logo_source.make_fetch(USER_AGENT),
+                                                        title, ids)
+                    except Exception as exc:            # TVmaze unreachable: try again next scan
+                        note = f"TVmaze could not be reached ({str(exc)[:120]}); trying again at the next scan"
+                        log(f"logo for {spec.name}: {note}")
+                        with store.txn() as st2:
+                            st2.channel(spec.key).logo = dict(old, note=note, **{"for": None}) \
+                                if not old.get("url") else old
+                        continue
+        if not want and not title:
+            continue
+        logo_id = None
+        if want and cs.dispatcharr.get("channel_id"):
+            try:
+                logo_id = adapter.set_logo(cs, want)
+            except Exception as exc:
+                log(f"logo for {spec.name}: {exc}")
+        with store.txn() as st2:
+            c2 = st2.channel(spec.key)
+            c2.logo = {"url": want, "note": note, "for": title, "checked": now}
+            if logo_id:
+                c2.dispatcharr["logo_id"] = logo_id
+
+
+def _refresh_locked(cfg, store, adapter, clock, log, progress, rep, run, logo_fetch=None):
     try:
         st = store.read()
     except StateError as exc:
@@ -384,6 +449,7 @@ def _refresh_locked(cfg, store, adapter, clock, log, progress, rep, run):
     keys = [k for k in st.keys() if k in wanted and wanted[k].source != "schedule"]
     lib = Library(cfg)
     seen_files: set = set()
+    found: dict = {}
     for n, key in enumerate(keys):
         spec = wanted[key]
         if progress:
@@ -396,6 +462,7 @@ def _refresh_locked(cfg, store, adapter, clock, log, progress, rep, run):
             rep.per_channel[spec.name] = f"not scanned: {exc} (still playing what it had)"
             continue
         seen_files.update(e.source_file for e in entries)
+        found[key] = entries
         before = probes.measured
         items, skipped, first = build_items(entries, probes, order_for(cfg, spec), spec.key, log)
         probes.save()
@@ -420,6 +487,7 @@ def _refresh_locked(cfg, store, adapter, clock, log, progress, rep, run):
         rep.per_channel[spec.name] = msg
     probes.forget_missing(seen_files)
     probes.save()
+    _logos(cfg, store, adapter, found, clock(), log, rep, fetch=logo_fetch)
     _write_guides(cfg, store, adapter, clock(), rep, log)
     if progress:
         progress(100, "Done")
@@ -462,6 +530,23 @@ def _on_now(cfg, st, cs, now) -> str:
     return it.title + (f" - {it.sub_title}" if it.sub_title else "")
 
 
+def _mode(cfg: Config, items) -> str:
+    """How a channel plays, for Status."""
+    if cfg.copy_when_matching and can_copy(items):
+        return "joined as is"
+    fmt = channel_format(items) if cfg.playback == "direct" else None
+    if not fmt:
+        return "converted while playing"
+    live = [it for it in items if it.duration and it.duration > 0]
+    n = converted_count(live, fmt)
+    if not n:
+        return "played as is"
+    names = {"h264": "H.264", "hevc": "HEVC", "eac3": "E-AC-3", "ac3": "AC-3", "aac": "AAC",
+             "mp3": "MP3", "mp2": "MP2"}
+    return (f"played as is in {names.get(fmt[0], fmt[0])} video and {names.get(fmt[1], fmt[1])} "
+            f"audio; {n} of {len(live)} item(s) have their other-codec part converted to match")
+
+
 def status_text(cfg: Config, store: Store, clock=time.time) -> str:
     try:
         st = store.read()
@@ -479,14 +564,15 @@ def status_text(cfg: Config, store: Store, clock=time.time) -> str:
             line = (f"{name}, channel {cs.dispatcharr.get('number', '?')}: follows its schedule; "
                     f"on now: {_on_now(cfg, st, cs, now)}")
         else:
-            mode = ("joined as is" if cfg.copy_when_matching and can_copy(cs.items)
-                    else "converted while playing")
+            mode = _mode(cfg, cs.items)
             line = (f"{name}, channel {cs.dispatcharr.get('number', '?')}: {len(cs.items)} item(s), "
                     f"{_hours(cs.total_seconds())} loop, {mode}")
             if cs.off_until:
                 line += f"; off the air until {_day(date.fromisoformat(cs.off_until))}"
             else:
                 line += f"; on now: {_on_now(cfg, st, cs, now)}"
+        if (cs.logo or {}).get("note") and not cs.hidden:
+            line += f"; logo {cs.logo['note']}" if cs.logo.get("url") else f"; no logo: {cs.logo['note']}"
         if cs.last_scan:
             line += f"; scanned {int((now - cs.last_scan) / 60)} min ago"
         if cs.last_error:
@@ -524,7 +610,7 @@ def playout_settings(cfg: Config, st) -> dict:
     encoder = "cpu" if cfg.encoder == "cpu" else (st.encoder or ("vaapi" if cfg.encoder == "vaapi" else "cpu"))
     return {"height": cfg.height, "encoder": encoder, "render_node": cfg.render_node,
             "copy_when_matching": cfg.copy_when_matching, "user_agent": USER_AGENT,
-            "time_zone": cfg.time_zone, "day_start": cfg.day_start}
+            "time_zone": cfg.time_zone, "day_start": cfg.day_start, "playback": cfg.playback}
 
 
 def run_service(stop_event, get_settings, dispatch, log, data_dir, clock=time.time,

@@ -1,8 +1,9 @@
-"""Plays a list of items back to back on stdout, converting each to one format.
+"""Plays a list of items back to back on stdout.
 
 Started by the playout server as its own process, one per viewer, with the viewer's socket
-as stdout. It runs one ffmpeg per item, so items of any format can follow each other; each
-ffmpeg continues the timestamps of the one before. It is a separate process, not a thread,
+as stdout. It runs one ffmpeg per item; each ffmpeg continues the timestamps of the one
+before. An item either plays as it is, with only a part that differs from the channel's
+codecs converted (direct play), or is converted whole to the channel's one format. It is a separate process, not a thread,
 because Dispatcharr gives a plugin service one thread.
 
 Usage: python runner.py PLAN.json
@@ -18,9 +19,9 @@ from pathlib import Path
 
 if __package__ in (None, ""):                       # run as a script by the playout server
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from mtn.encode import convert_args             # noqa: E402
+    from mtn.encode import convert_args, direct_args    # noqa: E402
 else:
-    from .encode import convert_args
+    from .encode import convert_args, direct_args
 
 GONE = ("broken pipe", "connection reset by peer")
 MAX_FAILURES = 3            # in a row; then stop rather than spin
@@ -47,13 +48,22 @@ class Runner:
         if self.proc is not None and self.proc.poll() is None:
             self.proc.terminate()
 
-    def _one(self, seg: dict, ts: float, encoder: str):
-        args = convert_args(seg["src"], is_url=seg.get("is_url", False), offset=seg.get("offset", 0.0),
+    def _args(self, seg: dict, ts: float, encoder: str) -> list:
+        if seg.get("direct"):
+            return direct_args(seg["src"], is_url=seg.get("is_url", False),
+                               offset=seg.get("offset", 0.0), plan=seg["direct"], encoder=encoder,
+                               render_node=self.plan.get("render_node", "/dev/dri/renderD128"),
+                               ts_offset=ts, user_agent=self.plan.get("user_agent", "Telecastarr"),
+                               length=seg.get("length"))
+        return convert_args(seg["src"], is_url=seg.get("is_url", False), offset=seg.get("offset", 0.0),
                             height=self.plan["height"], encoder=encoder,
                             render_node=self.plan.get("render_node", "/dev/dri/renderD128"),
                             has_audio=seg.get("has_audio", True), ts_offset=ts,
                             user_agent=self.plan.get("user_agent", "Telecastarr"),
                             length=seg.get("length"))
+
+    def _one(self, seg: dict, ts: float, encoder: str):
+        args = self._args(seg, ts, encoder)
         started = self._clock()
         self.proc = self._popen(args, stdout=self.out, stderr=subprocess.PIPE,
                                 stdin=subprocess.DEVNULL)
