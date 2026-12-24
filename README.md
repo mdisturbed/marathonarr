@@ -1,5 +1,7 @@
 # Telecastarr (Dispatcharr plugin)
 
+<img src="telecastarr/logo.png" alt="Telecastarr" width="128">
+
 Turns your own movies and shows into TV-style Dispatcharr channels with guide data. A channel can loop one folder, pick from your whole library by decade, genre, rating, franchise, actor or tag, come on the air only for a holiday season, or follow a weekly schedule such as Saturday morning cartoons and evening sitcoms. Titles, plots, episode numbers, genres and ratings come from `.nfo` files, or titles from the file names. Folders of `.strm` files play too, so a folder of archive.org links becomes a channel.
 
 It is a plugin, not another app: there is no ErsatzTV or media server in the middle. Dispatcharr reads your files through a read-only folder mapping, and the plugin's own ffmpeg plays them.

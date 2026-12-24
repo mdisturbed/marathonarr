@@ -4,6 +4,7 @@
 
 - Start buffer: when a channel starts, its first 30 seconds (the new Start buffer setting) go out at once, then it plays at normal speed, so Dispatcharr has a buffer to play from. Set Dispatcharr's New Client Buffer to the same number to have viewers start that far back.
 - Handpicked channels: `order listed` plays the files and folders of a smart channel's `in` list in the order they are written. `in` takes single files as well as folders.
+- The plugin has its own icon on Dispatcharr's Plugins page.
 
 ## 0.3.0
 

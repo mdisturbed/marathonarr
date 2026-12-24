@@ -108,11 +108,32 @@ def concat_programmes(progs, now: float) -> str:
     return "\n".join(lines) + "\n"
 
 
+_CATCHUP = None
+
+
+def has_catchup(ffmpeg: str = "ffmpeg") -> bool:
+    """Whether this ffmpeg has -readrate_catchup (7.1 and later). Asked once."""
+    global _CATCHUP
+    if _CATCHUP is None:
+        try:
+            out = subprocess.run([ffmpeg, "-hide_banner", "-h", "full"], capture_output=True,
+                                 text=True, timeout=20).stdout
+            _CATCHUP = "-readrate_catchup" in out
+        except (OSError, subprocess.SubprocessError):
+            _CATCHUP = False
+    return _CATCHUP
+
+
 def pace(burst: float = 0.0) -> list:
     """Read the input at playing speed. With a burst, the first seconds go out as fast as they
-    can first, so Dispatcharr has a buffer at once; after that it plays at normal speed."""
+    can first, so Dispatcharr has a buffer at once; after that it plays at normal speed. Newer
+    ffmpeg treats the burst as reading behind and replays it at its catch-up speed, which
+    defaults to playing speed, so the catch-up speed is set high too."""
     if burst and burst > 0:
-        return ["-readrate", "1", "-readrate_initial_burst", f"{burst:.1f}"]
+        args = ["-readrate", "1", "-readrate_initial_burst", f"{burst:.1f}"]
+        if has_catchup():
+            args += ["-readrate_catchup", "1000"]
+        return args
     return ["-re"]
 
 
