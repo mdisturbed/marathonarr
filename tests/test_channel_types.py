@@ -1,5 +1,6 @@
 """Smart, hidden, holiday and schedule channels, end to end through Apply and Refresh."""
 from datetime import datetime, timezone
+from pathlib import Path
 
 from fakes import fake_models
 from mtn.config import load_config
@@ -156,3 +157,23 @@ def test_a_missing_library_folder_keeps_smart_channels_as_they_were(tmp_path):
     rep = refresh_once(cfg, store, ad, clock=lambda: 2000.0, run=fake_run())
     assert "still playing what it had" in rep.per_channel["80s"]
     assert len(store.read().channel("80s").items) == 6
+
+
+def test_order_listed_plays_a_handpicked_list_in_its_order(tmp_path):
+    lib = library(tmp_path)
+    cheers2 = lib / "TV" / "Cheers" / "Season 1" / "Cheers - S01E02.mkv"
+    line = (f"Picks = smart: in {lib}/Movies/Up (2009), {cheers2}, {lib}/Movies/Elf (2003), "
+            f"{lib}/TV/Cheers; order listed")
+    cfg, errs = load_config({"channels": line, "library_folders": f"{lib / 'Movies'}\n{lib / 'TV'}"},
+                            tmp_path / "data")
+    assert errs == []
+    store, ad = Store(cfg.state_dir), Adapter(fake_models())
+    now = utc(2026, 12, 22, 12)
+    apply_channels(cfg, [], store, ad, clock=lambda: now)
+    refresh_once(cfg, store, ad, clock=lambda: now, run=fake_run())
+    got = [(i.title, i.sub_title) if i.sub_title else i.title
+           for i in store.read().channel("picks").items]
+    names = [Path(i.path).name for i in store.read().channel("picks").items]
+    assert names == ["Up (2009).mkv", "Cheers - S01E02.mkv", "Elf (2003).mkv",
+                     "Cheers - S01E01.mkv", "Cheers - S01E03.mkv"], got
+    assert "Aliens" not in str(got)

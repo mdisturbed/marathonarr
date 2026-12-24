@@ -53,6 +53,7 @@ class Config:
     day_start: int = 300                   # minutes after midnight when a broadcast day begins
     playback: str = "direct"               # "direct": play files as they are; "convert": one format
     channel_logos: bool = True             # look up show logos on TVmaze
+    head_start: int = 30                   # seconds sent at once when a channel starts
 
 
 def channel_key(name: str) -> str:
@@ -229,5 +230,6 @@ def load_config(settings: dict, data_dir):
         day_start=_day_start(settings.get("day_start"), errs),
         playback=_choice(settings, "playback", "direct", PLAYBACKS, errs),
         channel_logos=_bool(settings.get("channel_logos"), True),
+        head_start=_num(settings, "head_start", 30, 0, 120, errs),
     )
     return cfg, errs

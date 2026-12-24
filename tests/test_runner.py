@@ -172,3 +172,58 @@ def test_real_direct_play_keeps_files_as_they_are(tmp_path):
                              "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", str(out)],
                             capture_output=True, text=True, timeout=60).stdout.strip()
     assert int(frames.split()[0]) >= 4 * 48 - 4                          # every frame of all four clips
+
+
+def bursts(calls):
+    return [float(c[c.index("-readrate_initial_burst") + 1]) if "-readrate_initial_burst" in c
+            else 0.0 for c in calls]
+
+
+def test_head_start_goes_out_first_then_normal_speed():
+    p = fake_popen([])
+    pl = plan(3)                                    # 7 s, then 10 s, then 10 s
+    pl["head_start"] = 12
+    assert Runner(pl, run_popen=p, clock=iter(range(0, 100)).__next__).run() == 0
+    assert bursts(p.calls) == [7.0, 5.0, 0.0]       # spread over the first items, then none
+    assert all("-re" in c for c in p.calls[2:]) and "-re" not in p.calls[0]
+    assert all(c[c.index("-readrate") + 1] == "1" for c in p.calls[:2])
+
+
+def test_no_head_start_reads_at_playing_speed():
+    p = fake_popen([])
+    assert Runner(plan(2), run_popen=p, clock=iter(range(0, 100)).__next__).run() == 0
+    assert bursts(p.calls) == [0.0, 0.0] and all("-re" in c for c in p.calls)
+
+
+def test_a_retry_on_the_processor_keeps_the_head_start():
+    p = fake_popen([(1, b"Failed to initialise VAAPI connection")])
+    pl = plan(2, encoder="vaapi")
+    pl["head_start"] = 30
+    assert Runner(pl, run_popen=p, clock=iter(range(0, 100)).__next__).run() == 0
+    assert bursts(p.calls) == [7.0, 7.0, 10.0]
+
+
+@pytest.mark.skipif(not HAVE_FFMPEG, reason="ffmpeg not installed")
+def test_real_head_start_sends_the_first_seconds_at_once(tmp_path):
+    """Two 6 s clips with a 9 s head start: 9 s go out at once, the other 3 at playing speed,
+    so the whole 12 s takes about 3 s, against about 12 s without it."""
+    import time
+    segs = []
+    for name in ("a.mkv", "b.mkv"):
+        path = make_clip(tmp_path / name, seconds=6.0, size="320x240", acodec="aac", rate=24)
+        segs.append({"src": str(path), "duration": 6.0, "offset": 0.0, "has_audio": True,
+                     "direct": {"video": "copy", "audio": "copy", "vcodec": "h264", "acodec": "aac"}})
+    took = {}
+    for head in (9, 0):
+        pf = tmp_path / f"plan{head}.json"
+        pf.write_text(json.dumps({"segments": segs, "loops": 1, "height": 1080, "encoder": "cpu",
+                                  "user_agent": "test", "head_start": head}))
+        out = tmp_path / f"out{head}.ts"
+        start = time.monotonic()
+        with open(out, "wb") as fh:
+            res = subprocess.run([sys.executable, str(RUNNER), str(pf)], stdout=fh,
+                                 stderr=subprocess.PIPE, timeout=60)
+        took[head] = time.monotonic() - start
+        assert res.returncode == 0, res.stderr.decode()
+        assert 11.5 <= float(probe_streams(out)["format"]["duration"]) <= 12.6
+    assert took[9] < 6.0 and took[0] > 10.5, took

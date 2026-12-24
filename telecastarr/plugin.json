@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Telecastarr",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Turns your own movies and shows into TV-style channels with guide data: whole folders, smart picks from your library (decade, genre, family, actor...), holiday channels and weekly schedules. Plays .strm files too.",
   "author": "mdisturbed",
   "help_url": "https://github.com/mdisturbed/telecastarr#readme",
@@ -129,6 +129,13 @@
       "type": "boolean",
       "default": true,
       "help_text": "When every file on a channel is H.264 with the same size and audio, they are joined as they are, which costs almost nothing. Turn off if such a channel stutters between items."
+    },
+    {
+      "id": "head_start",
+      "label": "Start buffer (seconds)",
+      "type": "number",
+      "default": 30,
+      "help_text": "When a channel starts, this much is sent at once so Dispatcharr has a buffer to play from; then it plays at normal speed. 0 turns it off. To have viewers start that far back, set Dispatcharr's New Client Buffer (Settings, Proxy) to the same number."
     },
     {
       "id": "play_strm",

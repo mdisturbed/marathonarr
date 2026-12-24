@@ -20,7 +20,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
-ORDERS = ("episodes", "shuffle", "year", "title")
+ORDERS = ("episodes", "shuffle", "year", "title", "listed")
 KINDS = {"movies": "movie", "movie": "movie", "shows": "episode", "episodes": "episode",
          "episode": "episode", "tv": "episode", "all": "", "any": ""}
 
@@ -186,6 +186,9 @@ def parse_options_and_filters(parts, allow_filters: bool):
             f["folders"] = tuple(v.rstrip("/") for v in _list(value))
         else:
             raise RuleError(f"'{part}': unknown rule '{word}'")
+    if order == "listed" and not f.get("folders"):
+        raise RuleError("'order listed' plays the files and folders of an 'in' list in the order "
+                        "you write them; add 'in' with that list")
     if allow_filters and not given:
         raise RuleError("add at least one filter, such as 'kind all' for the whole library")
     return Filters(**f), Options(order=order, dates=dates, hidden=hidden, logo=logo)

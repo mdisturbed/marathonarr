@@ -87,6 +87,11 @@ class Plugin:
          "help_text": ("When every file on a channel is H.264 with the same size and audio, they "
                        "are joined as they are, which costs almost nothing. Turn off if such a "
                        "channel stutters between items.")},
+        {"id": "head_start", "label": "Start buffer (seconds)", "type": "number", "default": 30,
+         "help_text": ("When a channel starts, this much is sent at once so Dispatcharr has a "
+                       "buffer to play from; then it plays at normal speed. 0 turns it off. To "
+                       "have viewers start that far back, set Dispatcharr's New Client Buffer "
+                       "(Settings, Proxy) to the same number.")},
         {"id": "play_strm", "label": "Play .strm files", "type": "boolean", "default": True,
          "help_text": ("A .strm file holds a web address; the plugin plays that address. This is "
                        "the only reason the plugin connects to the internet. Turn off to play "

@@ -102,6 +102,11 @@ def order_for(cfg: Config, spec) -> str:
     return (spec.rule.options.order if spec.rule and spec.rule.options.order else None) or cfg.order
 
 
+def listed_for(spec) -> tuple:
+    """The 'in' list of a smart channel, for 'order listed'."""
+    return spec.rule.filters.folders if spec.rule and spec.rule.filters else ()
+
+
 def season_text(spec, today) -> str:
     """'' for a channel with no dates, otherwise when it is on the air."""
     if not spec.dates:
@@ -307,9 +312,9 @@ def apply_channels(cfg: Config, parse_errors, store: Store, adapter, clock=time.
     return done, problems
 
 
-def build_items(entries, probes: ProbeCache, order: str, seed: str, log):
+def build_items(entries, probes: ProbeCache, order: str, seed: str, log, listed=()):
     """Measure each entry and return (items in play order, number skipped, first problem)."""
-    ordered = folder_source.order_entries(entries, order, seed)
+    ordered = folder_source.order_entries(entries, order, seed, listed)
     items, skipped, first = [], 0, None
     for e in ordered:
         try:
@@ -464,7 +469,8 @@ def _refresh_locked(cfg, store, adapter, clock, log, progress, rep, run, logo_fe
         seen_files.update(e.source_file for e in entries)
         found[key] = entries
         before = probes.measured
-        items, skipped, first = build_items(entries, probes, order_for(cfg, spec), spec.key, log)
+        items, skipped, first = build_items(entries, probes, order_for(cfg, spec), spec.key, log,
+                                             listed_for(spec))
         probes.save()
         now = clock()
         none_msg = ("nothing in your library folders matches" if spec.source == "smart"
@@ -610,7 +616,8 @@ def playout_settings(cfg: Config, st) -> dict:
     encoder = "cpu" if cfg.encoder == "cpu" else (st.encoder or ("vaapi" if cfg.encoder == "vaapi" else "cpu"))
     return {"height": cfg.height, "encoder": encoder, "render_node": cfg.render_node,
             "copy_when_matching": cfg.copy_when_matching, "user_agent": USER_AGENT,
-            "time_zone": cfg.time_zone, "day_start": cfg.day_start, "playback": cfg.playback}
+            "time_zone": cfg.time_zone, "day_start": cfg.day_start, "playback": cfg.playback,
+            "head_start": cfg.head_start}
 
 
 def run_service(stop_event, get_settings, dispatch, log, data_dir, clock=time.time,

@@ -1,6 +1,11 @@
 # Changelog
 
-## 0.3.0 (unreleased)
+## 0.3.1 (unreleased)
+
+- Start buffer: when a channel starts, its first 30 seconds (the new Start buffer setting) go out at once, then it plays at normal speed, so Dispatcharr has a buffer to play from. Set Dispatcharr's New Client Buffer to the same number to have viewers start that far back.
+- Handpicked channels: `order listed` plays the files and folders of a smart channel's `in` list in the order they are written. `in` takes single files as well as folders.
+
+## 0.3.0
 
 - Direct play is the new default: files play as they are, at their own size. Only a video or audio track in another codec than the channel's most common one is converted to match. The old behaviour is the Playback setting's "Convert everything to one format".
 - HEVC files that all match are joined as they are, like H.264.
