@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
   "name": "Telecastarr",
-  "version": "0.3.1",
-  "description": "Turns your own movies and shows into TV-style channels with guide data: whole folders, smart picks from your library (decade, genre, family, actor...), holiday channels and weekly schedules. Plays .strm files too.",
+  "version": "0.4.0",
+  "description": "Turns your own movies and shows into TV-style channels with guide data: whole folders, smart picks from your library (decade, genre, family, actor...), holiday channels and weekly schedules. Also makes channels from public domain and Creative Commons films at the Internet Archive, NASA, Open Images and the Library of Congress.",
   "author": "mdisturbed",
   "help_url": "https://github.com/mdisturbed/telecastarr#readme",
   "license": "MIT",
@@ -19,7 +19,7 @@
       "id": "about",
       "label": "How it works",
       "type": "info",
-      "description": "List your channels, press Preview, then Apply. A channel can loop one folder, pick from your whole library (smart:), or follow a weekly schedule built from other channels (schedule:). Titles, genres, ratings and years come from .nfo files or file names. Folders must be mapped into the Dispatcharr container; the plugin only reads them. Only channels this plugin created are ever changed or removed."
+      "description": "List your channels, press Preview, then Apply. A channel can loop one folder, pick from your whole library (smart:), play public domain films (archive:, nasa:, openimages:, loc:), or follow a weekly schedule built from other channels (schedule:). Titles, genres, ratings and years come from .nfo files or file names. Folders must be mapped into the Dispatcharr container; the plugin only reads them. Only channels this plugin created are ever changed or removed."
     },
     {
       "id": "channels",
@@ -27,8 +27,8 @@
       "type": "text",
       "default": "",
       "rows": 10,
-      "placeholder": "Tulsa King = /library/TV/Tulsa King\n80s Movies = smart: kind movies; decade 1980s; order shuffle\nCartoons = smart: genre Animation; family; hidden\nSitcoms = smart: kind shows; genre Comedy; hidden\nSaturday TV = schedule: Sat 07:00-12:00 Cartoons; daily 19:00-23:00 Sitcoms",
-      "help_text": "One per line: Name = what it plays. Add = 3105 at the end to pin a channel number. What it plays is a folder, smart: followed by filters (kind, decade, years, genre, not genre, family, rating, collection, actor, director, tag, match, in), or schedule: followed by time blocks that name other channels. After a folder or smart: you can add order (episodes, shuffle, year, title), dates (thanksgiving..newyear, 12-01..12-25) and hidden (a pool for schedules with no channel of its own). Separate the parts with semicolons. The README lists every option."
+      "placeholder": "Tulsa King = /library/TV/Tulsa King\n80s Movies = smart: kind movies; decade 1980s; order shuffle\nCartoons = smart: genre Animation; family; hidden\nSitcoms = smart: kind shows; genre Comedy; hidden\nFilm Noir = archive: collection:Film_Noir; years 1940-1959\nSpace = nasa: apollo\nSaturday TV = schedule: Sat 07:00-12:00 Cartoons; daily 19:00-23:00 Sitcoms",
+      "help_text": "One per line: Name = what it plays. Add = 3105 at the end to pin a channel number. What it plays is a folder, smart: followed by filters (kind, decade, years, genre, not genre, family, rating, collection, actor, director, tag, match, in), or schedule: followed by time blocks that name other channels. Public domain channels are archive: and a search, nasa: and a search, openimages: newsreels or nature, and loc: for the National Film Registry; they take years, match, not match and items. After any but schedule: you can add order (episodes, shuffle, year, title), dates (thanksgiving..newyear, 12-01..12-25) and hidden (a pool for schedules with no channel of its own). Separate the parts with semicolons. The README lists every option."
     },
     {
       "id": "library_folders",
@@ -138,11 +138,18 @@
       "help_text": "When a channel starts, this much is sent at once so Dispatcharr has a buffer to play from; then it plays at normal speed. 0 turns it off. To have viewers start that far back, set Dispatcharr's New Client Buffer (Settings, Proxy) to the same number."
     },
     {
+      "id": "web_items",
+      "label": "Videos per public domain channel",
+      "type": "number",
+      "default": 20,
+      "help_text": "How many videos an archive:, nasa:, openimages: or loc: channel holds at a time. A few are swapped every day, and a channel of short clips takes more. Add items 40 to a channel's line to set its own. Videos play from their own sites and nothing is stored. Only items marked public domain or Creative Commons play; that label is the uploader's or the site's own claim, and these videos carry no age ratings."
+    },
+    {
       "id": "play_strm",
       "label": "Play .strm files",
       "type": "boolean",
       "default": true,
-      "help_text": "A .strm file holds a web address; the plugin plays that address. This is the only reason the plugin connects to the internet. Turn off to play local files only."
+      "help_text": "A .strm file holds a web address; the plugin plays that address. Turn off to skip these files."
     },
     {
       "id": "time_zone",
@@ -209,7 +216,7 @@
       "button_label": "Rescan",
       "button_color": "blue",
       "async": true,
-      "description": "Scans the folders and measures new files. Runs in the background; it also runs by itself."
+      "description": "Scans the folders and public domain sources and measures new files. Runs in the background; it also runs by itself."
     },
     {
       "id": "status",

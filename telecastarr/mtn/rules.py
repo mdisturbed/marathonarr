@@ -12,6 +12,10 @@ Channel lines in settings, after 'Name =':
     smart: director John Hughes
     smart: match christmas; dates thanksgiving..01-01
     smart: genre Animation; hidden          (a pool for a schedule, with no channel of its own)
+    archive: collection:Film_Noir; years 1940-1959
+    nasa: apollo; items 40
+    openimages: nature
+    loc:
     schedule: Sat 07:00-12:00 Cartoons; daily 18:00-22:00 Sitcoms; daily 22:00-02:00 Movies; else Sitcoms
 """
 from __future__ import annotations
@@ -21,6 +25,10 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 ORDERS = ("episodes", "shuffle", "year", "title", "listed")
+# Public domain sources, by the names a channel line can use for them.
+WEB_SOURCES = {"archive": "archive", "nasa": "nasa", "openimages": "openimages",
+               "openbeelden": "openimages", "loc": "loc"}
+MAX_ITEMS = 300
 KINDS = {"movies": "movie", "movie": "movie", "shows": "episode", "episodes": "episode",
          "episode": "episode", "tv": "episode", "all": "", "any": ""}
 
@@ -50,6 +58,9 @@ class Filters:
     tags: tuple = ()
     words: tuple = ()                    # "match": any word in title, collection, tags, genres
     folders: tuple = ()                  # "in": only under these library folders
+    # Left out of repr: a channel's saved signature holds repr(filters), and adding a field to it
+    # would make every smart channel start its loop over after an update.
+    not_words: tuple = field(default=(), repr=False)
 
     def is_empty(self) -> bool:
         return self == Filters()
@@ -77,12 +88,13 @@ class Options:
     dates: tuple | None = None           # (start spec, end spec) as written
     hidden: bool = False
     logo: str | None = None              # a web address for the channel's logo
+    items: int | None = None             # public domain channels: how many videos at a time
 
 
 @dataclass(frozen=True)
 class Rule:
-    source: str                          # "folder", "smart" or "schedule"
-    target: str = ""                     # folder path for "folder"
+    source: str                          # "folder", "smart", "schedule" or a public domain source
+    target: str = ""                     # folder path for "folder", the search for a public domain one
     filters: Filters = field(default_factory=Filters)
     schedule: Schedule | None = None
     options: Options = field(default_factory=Options)
@@ -123,10 +135,14 @@ def _years(word: str, value: str):
     return (min(a, b), max(a, b))
 
 
-def parse_options_and_filters(parts, allow_filters: bool):
-    """parts: the ';'-separated pieces after the target. Returns (Filters, Options)."""
+WEB_RULES = ("decade", "years", "year", "match")
+
+
+def parse_options_and_filters(parts, allow_filters: bool, web: bool = False):
+    """parts: the ';'-separated pieces after the target. Returns (Filters, Options). With web
+    True, the parts belong to a public domain source, which knows years and words only."""
     f: dict = {}
-    order, dates, hidden, given, logo = None, None, False, 0, None
+    order, dates, hidden, given, logo, items = None, None, False, 0, None, None
     for raw in parts:
         part = raw.strip()
         if not part:
@@ -136,6 +152,8 @@ def parse_options_and_filters(parts, allow_filters: bool):
             hidden = True
             continue
         if low == "family":
+            if web:
+                raise RuleError("'family' can't be used here: public domain videos carry no ratings")
             if not allow_filters:
                 raise RuleError("'family' needs a smart: channel")
             f["ratings"] = FAMILY_RATINGS
@@ -157,7 +175,15 @@ def parse_options_and_filters(parts, allow_filters: bool):
         if word == "logo":
             logo = _logo(value)
             continue
-        if not allow_filters:
+        if web and word == "items":
+            if not value.isdigit() or not 1 <= int(value) <= MAX_ITEMS:
+                raise RuleError(f"items '{value}': use a number from 1 to {MAX_ITEMS}")
+            items = int(value)
+            continue
+        if web and (word not in WEB_RULES or (neg and word != "match")):
+            raise RuleError(f"'{part}' doesn't work on a public domain channel; it takes years, decade, "
+                            "match, not match, items, order, dates, logo and hidden")
+        if not web and not allow_filters:
             raise RuleError(f"'{part}' only works on a smart: channel; folders take order, dates and hidden")
         if not value and word not in ("family",):
             raise RuleError(f"'{part}' needs a value")
@@ -181,17 +207,19 @@ def parse_options_and_filters(parts, allow_filters: bool):
         elif word in ("tag", "tags"):
             f["tags"] = _list(value)
         elif word == "match":
-            f["words"] = _list(value)
+            f["not_words" if neg else "words"] = _list(value)
         elif word == "in":
             f["folders"] = tuple(v.rstrip("/") for v in _list(value))
         else:
             raise RuleError(f"'{part}': unknown rule '{word}'")
+    if web and order == "listed":
+        raise RuleError("'order listed' needs a smart: channel with an 'in' list")
     if order == "listed" and not f.get("folders"):
         raise RuleError("'order listed' plays the files and folders of an 'in' list in the order "
                         "you write them; add 'in' with that list")
     if allow_filters and not given:
         raise RuleError("add at least one filter, such as 'kind all' for the whole library")
-    return Filters(**f), Options(order=order, dates=dates, hidden=hidden, logo=logo)
+    return Filters(**f), Options(order=order, dates=dates, hidden=hidden, logo=logo, items=items)
 
 
 def _logo(value: str) -> str:
@@ -287,10 +315,22 @@ def parse_target(target: str) -> Rule:
         return Rule("smart", filters=filters, options=options)
     if low.startswith("folder:"):
         text = text[len("folder:"):].strip()
+    m = re.match(r"^([a-z]+):(?!//)", low)
+    if m and m.group(1) in WEB_SOURCES:
+        from .sources.public import check_target          # here, because sources use this module
+        source = WEB_SOURCES[m.group(1)]
+        parts = text[m.end():].split(";")
+        search = re.sub(r"\s+", " ", parts[0]).strip()
+        problem = check_target(source, search)
+        if problem:
+            raise RuleError(problem)
+        filters, options = parse_options_and_filters(parts[1:], allow_filters=False, web=True)
+        return Rule(source, target=search, filters=filters, options=options)
     parts = text.split(";")
     folder = parts[0].strip()
     if re.match(r"^[a-z][a-z0-9_]*:", folder, re.I) and not folder.startswith("/"):
-        raise RuleError(f"unknown source '{folder.split(':', 1)[0]}'; use a folder, smart: or schedule:")
+        raise RuleError(f"unknown source '{folder.split(':', 1)[0]}'; use a folder, smart:, "
+                        "schedule:, archive:, nasa:, openimages: or loc:")
     if not folder.startswith("/"):
         raise RuleError("the folder must be a full path inside the container, such as /library/TV/Show")
     _, options = parse_options_and_filters(parts[1:], allow_filters=False)
@@ -306,6 +346,15 @@ def _fold(text: str) -> str:
 def _any_equal(wanted, have) -> bool:
     have = {_fold(h) for h in have}
     return any(_fold(w) in have for w in wanted)
+
+
+WORD = r"[^\W_]+(?:'[^\W_]+)*"             # letters of any language, and digits
+
+
+def has_word(text: str, wanted) -> bool:
+    """True when any of the wanted words or phrases is in text, as whole words."""
+    joined = " " + " ".join(re.findall(WORD, _fold(text))) + " "
+    return any(f" {' '.join(re.findall(WORD, _fold(w)))} " in joined for w in wanted)
 
 
 def matches(entry, f: Filters) -> bool:
@@ -327,6 +376,9 @@ def matches(entry, f: Filters) -> bool:
     if f.directors and not _any_equal(f.directors, entry.directors):
         return False
     if f.tags and not _any_equal(f.tags, entry.tags):
+        return False
+    if f.not_words and has_word(" ".join([entry.title, entry.sub_title, entry.collection, *entry.tags,
+                                          *entry.genres]), f.not_words):
         return False
     if f.words:
         hay = " ".join([entry.title, entry.sub_title, entry.collection, *entry.tags, *entry.genres])

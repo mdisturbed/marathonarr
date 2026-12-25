@@ -2,7 +2,7 @@
 
 <img src="telecastarr/logo.png" alt="Telecastarr" width="128">
 
-Turns your own movies and shows into TV-style Dispatcharr channels with guide data. A channel can loop one folder, pick from your whole library by decade, genre, rating, franchise, actor or tag, come on the air only for a holiday season, or follow a weekly schedule such as Saturday morning cartoons and evening sitcoms. Titles, plots, episode numbers, genres and ratings come from `.nfo` files, or titles from the file names. Folders of `.strm` files play too, so a folder of archive.org links becomes a channel.
+Turns your own movies and shows, and public domain films, into TV-style Dispatcharr channels with guide data. A channel can loop one folder, pick from your whole library by decade, genre, rating, franchise, actor or tag, come on the air only for a holiday season, or follow a weekly schedule such as Saturday morning cartoons and evening sitcoms. Titles, plots, episode numbers, genres and ratings come from `.nfo` files, or titles from the file names. Folders of `.strm` files play too, so a folder of archive.org links becomes a channel. Public domain channels come straight from the [Internet Archive, NASA, Open Images and the Library of Congress](#public-domain-channels), with nothing stored.
 
 It is a plugin, not another app: there is no ErsatzTV or media server in the middle. Dispatcharr reads your files through a read-only folder mapping, and the plugin's own ffmpeg plays them.
 
@@ -10,7 +10,7 @@ Requires Dispatcharr 0.34.0 or later. Built against 0.35.0. Uses plugin manifest
 
 ## What it does
 
-- Four kinds of channel (see [Channel types](#channel-types)): a folder, a smart channel picked from your library, a holiday channel, and a schedule built from other channels.
+- Five kinds of channel (see [Channel types](#channel-types)): a folder, a smart channel picked from your library, a public domain channel, a holiday channel, and a schedule built from other channels.
 - Channels go in their own group, numbered from a starting number you choose.
 - Episodes play in order (season by season, with several shows taking turns), by year, by title, or in a fixed shuffle that stays put between rescans so the guide does not jump around.
 - Everyone who tunes in sees the same point in the loop.
@@ -25,7 +25,7 @@ Requires Dispatcharr 0.34.0 or later. Built against 0.35.0. Uses plugin manifest
 - Your media folders. The plugin only reads them; the mapping can (and should) be read-only.
 - Anything it did not create. The plugin records the ID of every channel, stream and guide entry it makes and acts only on those. It refuses a channel number another channel already uses.
 
-Everything it writes stays in Dispatcharr's own data folder for the plugin (`/data/plugins/_data/telecastarr/`): its state file, the run-time cache and the guide file.
+Everything it writes stays in Dispatcharr's own data folder for the plugin (`/data/plugins/_data/telecastarr/`): its state file, the run-time cache, what the public domain sites answered, and the guide file.
 
 ## Settings
 
@@ -40,6 +40,7 @@ Everything it writes stays in Dispatcharr's own data folder for the plugin (`/da
 | Picture size | 1080p | 720p or 1080p; used by Convert everything |
 | Video conversion | Automatic | Automatic (Intel graphics if it works, else processor), Intel graphics, or Processor only |
 | Join matching files without converting | on | Turn off if such a channel stutters between items |
+| Videos per public domain channel | 20 | How many videos such a channel holds at a time. See [Public domain channels](#public-domain-channels) |
 | Play .strm files | on | Off plays local files only |
 | Look up show logos | on | Show logos from TVmaze for channels that play one TV show |
 | Start buffer (seconds) | 30 | When a channel starts, this much is sent at once so Dispatcharr has a buffer, then it plays at normal speed. 0 turns it off. See [Start buffer](#start-buffer) |
@@ -67,6 +68,10 @@ Cartoons = smart: genre Animation; family; hidden
 Sitcoms = smart: kind shows; genre Comedy; hidden
 Movies = smart: kind movies; hidden
 Saturday TV = schedule: Sat 07:00-12:00 Cartoons; weekdays 19:00-23:00 Sitcoms; else Movies
+Film Noir = archive: collection:Film_Noir; years 1940-1959
+Space = nasa: apollo
+Newsreels = openimages: newsreels
+Film Registry = loc:
 ```
 
 ### Folder
@@ -91,6 +96,7 @@ Saturday TV = schedule: Sat 07:00-12:00 Cartoons; weekdays 19:00-23:00 Sitcoms; 
 | `director` | `director John Hughes` | Any of these directors |
 | `tag` | `tag christmas` | Any of these tags |
 | `match` | `match christmas, santa` | Any of these whole words in the title, collection, tags or genres |
+| `not match` | `not match horror` | None of these words |
 | `in` | `in /library/Movies/Kids, /library/TV/Bluey/Season 1/Bluey - S01E05.mkv` | Only these files, and files under these folders |
 
 A handpicked channel lists its files and folders with `in` and plays them in that order with `order listed`:
@@ -103,7 +109,34 @@ A file listed twice, or listed and also inside a listed folder, plays once, at i
 
 Episodes take their genre, rating, tags and actors from the show's `tvshow.nfo`, and their year from the episode's air date or the show's first air date.
 
-### Options for folder and smart channels
+### Public domain channels
+
+These play from their own sites while someone watches. Nothing is stored except what the sites answered, so a rescan doesn't ask again.
+
+| Line | Plays |
+|---|---|
+| `archive:` and a search | Videos at the [Internet Archive](https://archive.org) that match an [archive.org search](https://archive.org/advancedsearch.php), most viewed first. For example `archive: collection:Film_Noir`, `archive: collection:classic_tv`, `archive: collection:prelinger AND subject:cars`, or the address of an item or collection page. Upper and lower case matter in collection names |
+| `nasa:` and a search | Videos in [NASA's library](https://images.nasa.gov), such as `nasa: apollo` or `nasa: space shuttle` |
+| `openimages:` and a set | Dutch films from [Open Images](https://www.openbeelden.nl): `openimages: newsreels`, `openimages: nature`, `openimages: eye`, or another of its sets. Titles and texts are in Dutch |
+| `loc:`, with words if you like | The Library of Congress's [Selections from the National Film Registry](https://www.loc.gov/collections/selections-from-the-national-film-registry/), about 70 films. `loc: film noir` narrows it down |
+
+They take `years` or `decade`, `match`, `not match`, `items`, and the options below. `match` and `not match` look at titles and subjects.
+
+**A daily change.** A search can find thousands of videos, so a channel holds 20 at a time (or `items 40`, up to 300) and swaps about a fifth of them each day. A channel of short clips takes more, until it is six hours long or holds 100. An item with many episodes gives a few at a time.
+
+**What may play.** Every item is checked, and no setting turns the check off:
+
+- Internet Archive and Open Images: only items whose license field is a public domain mark, CC0 or a Creative Commons license. On archive.org that label is the uploader's own claim, which the Archive doesn't verify.
+- NASA: [NASA's own media](https://www.nasa.gov/nasa-brand-center/images-and-media/) is generally not under copyright in the United States, but some videos use other people's music or footage. Any video whose text mentions copyright, a courtesy credit, music or licensed material is left out.
+- Library of Congress: only the collection above, whose films the Library [described as public domain](https://www.loc.gov/item/prn-17-179/) when it opened it.
+
+The guide names the license, the creator where the license asks for it, and the source of every video. Public domain means different things in different countries. Some Creative Commons licenses allow only non-commercial use, and archive.org's [terms](https://archive.org/about/terms) offer its collections for scholarship and research; you are responsible for how you use a channel.
+
+**Not rated.** These videos carry no age ratings, and old exploitation and horror films are among archive.org's most viewed. `family` can't be used on these channels. Use `not match`, or a search that names a suitable collection, and keep them out of a children's profile unless you have looked at what they hold.
+
+**Checking the connection.** `python3 check.py` in the plugin's `mtn` folder searches each source from inside the container and plays a few seconds from each. It changes nothing.
+
+### Options for all of these channels
 
 | Option | Example | Effect |
 |---|---|---|
@@ -174,10 +207,11 @@ Add `logo https://...` to a channel's line to choose its logo yourself. A logo y
 - Each watched channel is one ffmpeg at a time; one whose current item needs converting is one conversion. Intel graphics keeps that light; the processor can manage a few 1080p channels at once on a modern machine.
 - A viewer who is already watching keeps the playlist from when they tuned in; new files appear for them after they re-tune.
 - `.strm` files may only hold `http` or `https` addresses; anything else is skipped. ffmpeg and ffprobe open those addresses with the user agent `Telecastarr/<version>`.
-- The plugin goes online for two things only: `.strm` addresses and TVmaze logo lookups. Turn off both settings to keep it offline.
+- The plugin goes online for three things only: `.strm` addresses, TVmaze logo lookups, and public domain channels if you list any. It sends no account or personal data, and asks each public domain site for a channel's list about once a day.
+- The first scan of an `openimages:` channel reads that set's whole list, which takes several minutes; later scans ask only for changes.
 - Exclude the plugin's group from other plugins that probe or rename channels.
 - Smart channels are only as good as the `.nfo` files. A library without them still works with `kind`, `decade` (from the year in the file name), `match` and `in`.
-- Not in this version: titles from a media server's API, filler between items, posters in the guide, and the public domain sources (Internet Archive, NASA, Open Images, Library of Congress), which are planned for a later version.
+- Not in this version: titles from a media server's API, filler between items, and posters in the guide.
 
 ## Development
 

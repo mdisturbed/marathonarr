@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .rules import Rule, RuleError, parse_target
+from .rules import MAX_ITEMS, WEB_SOURCES, Rule, RuleError, parse_target
 
 ORDERS = ("episodes", "shuffle")
 HEIGHTS = (720, 1080)
@@ -20,14 +20,19 @@ DEFAULT_RENDER_NODE = "/dev/dri/renderD128"
 class ChannelSpec:
     key: str                               # stable id used in URLs and state
     name: str                              # display name
-    source: str                            # "folder", "smart" or "schedule"
-    target: str                            # the folder path for the folder source
+    source: str                            # "folder", "smart", "schedule" or a public domain source
+    target: str                            # the folder path, or a public domain source's search
     pinned_number: int | None
     rule: Rule | None = None
 
     @property
     def hidden(self) -> bool:
         return bool(self.rule and self.rule.options.hidden)
+
+    @property
+    def web(self) -> bool:
+        """True for the public domain sources, whose videos play from their own sites."""
+        return self.source in WEB_SOURCES.values()
 
     @property
     def dates(self):
@@ -54,6 +59,7 @@ class Config:
     playback: str = "direct"               # "direct": play files as they are; "convert": one format
     channel_logos: bool = True             # look up show logos on TVmaze
     head_start: int = 30                   # seconds sent at once when a channel starts
+    web_items: int = 20                    # videos at a time on a public domain channel
 
 
 def channel_key(name: str) -> str:
@@ -231,5 +237,6 @@ def load_config(settings: dict, data_dir):
         playback=_choice(settings, "playback", "direct", PLAYBACKS, errs),
         channel_logos=_bool(settings.get("channel_logos"), True),
         head_start=_num(settings, "head_start", 30, 0, 120, errs),
+        web_items=_num(settings, "web_items", 20, 1, MAX_ITEMS, errs),
     )
     return cfg, errs

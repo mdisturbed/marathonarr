@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0
+
+- Public domain channels, played from their own sites with nothing stored: `archive:` (Internet Archive), `nasa:`, `openimages:` (Dutch newsreels and nature films) and `loc:` (the Library of Congress's National Film Registry selections).
+- Only items marked public domain, CC0 or Creative Commons play, with a credit in the guide. Nothing turns that check off. NASA videos that mention other people's music or footage are left out.
+- These channels hold 20 videos at a time (the new Videos per public domain channel setting, or `items 40` on a line) and swap a few each day. What is on the air is never swapped out.
+- `not match` leaves out videos by word, on smart and public domain channels.
+- `mtn/check.py` tests from inside the container that each source can be reached and played.
+- Run times measured before are kept when a folder or site can't be read during a rescan.
+
 ## 0.3.1 (unreleased)
 
 - Start buffer: when a channel starts, its first 30 seconds (the new Start buffer setting) go out at once, then it plays at normal speed, so Dispatcharr has a buffer to play from. Set Dispatcharr's New Client Buffer to the same number to have viewers start that far back.

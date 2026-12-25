@@ -23,12 +23,12 @@ def test_lines_with_name_folder_and_number():
 def test_bad_lines_are_reported_not_fatal():
     specs, errs = parse_channel_lines(
         "Relative = library/TV\n"
-        "Web = archive:collection:feature_films\n"
+        "Web = ftp:somewhere\n"
         "A = /x\nA = /y\n"
         "Zero = /z = 0\n")
     assert [s.name for s in specs] == ["A"]
     assert len(errs) == 4
-    assert "full path" in errs[0] and "unknown source 'archive'" in errs[1]
+    assert "full path" in errs[0] and "unknown source 'ftp'" in errs[1]
     assert "more than once" in errs[2] and "1 or more" in errs[3]
 
 
