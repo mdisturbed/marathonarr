@@ -33,7 +33,9 @@ class Plugin:
 
     fields = [
         {"id": "about", "label": "How it works", "type": "info",
-         "description": ("List your channels, press Preview, then Apply. A channel can loop one "
+         "description": ("After you enable the plugin for the first time, restart the Dispatcharr "
+                         "container once; channels don't play until then. Then list your channels, "
+                         "press Preview, then Apply. A channel can loop one "
                          "folder, pick from your whole library (smart:), play public domain "
                          "films (archive:, nasa:, openimages:, loc:), or follow a weekly "
                          "schedule built from other channels (schedule:). Titles, genres, "

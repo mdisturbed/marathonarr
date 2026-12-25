@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1
+
+- The README is rewritten for new users: step-by-step install, a first channel, and a table of what to do when something doesn't work.
+- The settings page says that the container needs one restart after the plugin is enabled, and messages name the Rescan button by its real name.
+- Nothing about how channels are picked or played has changed.
+
 ## 0.4.0
 
 - Public domain channels, played from their own sites with nothing stored: `archive:` (Internet Archive), `nasa:`, `openimages:` (Dutch newsreels and nature films) and `loc:` (the Library of Congress's National Film Registry selections).

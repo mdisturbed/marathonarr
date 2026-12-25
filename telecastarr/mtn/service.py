@@ -594,7 +594,7 @@ def _on_now(cfg, st, cs, now) -> str:
         cur = now_playing(cs.items, cs.anchor, now)
         it = cs.items[cur[0]] if cur else None
     if it is None:
-        return "nothing yet (press Refresh)"
+        return "nothing yet (press Rescan)"
     return it.title + (f" - {it.sub_title}" if it.sub_title else "")
 
 
@@ -648,7 +648,7 @@ def status_text(cfg: Config, store: Store, clock=time.time) -> str:
         if cs.last_error:
             line += f"; LAST PROBLEM: {cs.last_error}"
         lines.append(line)
-    lines.append(f"Converting with: {st.encoder_note or 'not checked yet (press Refresh)'}.")
+    lines.append(f"Converting with: {st.encoder_note or 'not checked yet (press Rescan)'}.")
     return "\n".join(lines)
 
 

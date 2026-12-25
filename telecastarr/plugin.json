@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Telecastarr",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Turns your own movies and shows into TV-style channels with guide data: whole folders, smart picks from your library (decade, genre, family, actor...), holiday channels and weekly schedules. Also makes channels from public domain and Creative Commons films at the Internet Archive, NASA, Open Images and the Library of Congress.",
   "author": "mdisturbed",
   "help_url": "https://github.com/mdisturbed/telecastarr#readme",
@@ -19,7 +19,7 @@
       "id": "about",
       "label": "How it works",
       "type": "info",
-      "description": "List your channels, press Preview, then Apply. A channel can loop one folder, pick from your whole library (smart:), play public domain films (archive:, nasa:, openimages:, loc:), or follow a weekly schedule built from other channels (schedule:). Titles, genres, ratings and years come from .nfo files or file names. Folders must be mapped into the Dispatcharr container; the plugin only reads them. Only channels this plugin created are ever changed or removed."
+      "description": "After you enable the plugin for the first time, restart the Dispatcharr container once; channels don't play until then. Then list your channels, press Preview, then Apply. A channel can loop one folder, pick from your whole library (smart:), play public domain films (archive:, nasa:, openimages:, loc:), or follow a weekly schedule built from other channels (schedule:). Titles, genres, ratings and years come from .nfo files or file names. Folders must be mapped into the Dispatcharr container; the plugin only reads them. Only channels this plugin created are ever changed or removed."
     },
     {
       "id": "channels",

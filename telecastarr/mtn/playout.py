@@ -242,7 +242,7 @@ class PlayoutServer:
             return self._scheduled(cs, settings, now, state)
         cur = now_playing(cs.items, cs.anchor, now)
         if cur is None:
-            return None, "nothing to play on this channel yet; press Refresh"
+            return None, "nothing to play on this channel yet; press Rescan"
         present = [it for it in cs.items if self._present(it)]
         if cs.items[cur[0]] not in present:
             return None, f"file missing: {cs.items[cur[0]].path}"
@@ -262,7 +262,7 @@ class PlayoutServer:
     def _scheduled(self, cs, settings, now, state):
         progs = [p for p in upcoming(state, cs, settings, now) if self._present(p[2])]
         if not progs or progs[0][0] > now + 1:
-            return None, "nothing to play on this channel yet; press Refresh"
+            return None, "nothing to play on this channel yet; press Rescan"
         items = [p[2] for p in progs]
         if settings.get("copy_when_matching", True) and can_copy(items):
             return ["copy", concat_programmes(progs, now), ".ffconcat"], None
